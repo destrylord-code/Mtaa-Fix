@@ -1,6 +1,10 @@
 import 'dotenv/config';
-import { PrismaClient } from '@prisma/client';
-import { PrismaPg } from '@prisma/adapter-pg';
+// @prisma/client is a CommonJS build under this Node version; import it
+// dynamically so the same script runs under plain `node` (ESM).
+const prismaClientModule = await import('@prisma/client');
+const adapterModule = await import('@prisma/adapter-pg');
+const { PrismaClient } = prismaClientModule;
+const { PrismaPg } = adapterModule;
 import { COUNTY_NAMES, NAIROBI_SUBCOUNTIES } from '../repositories/locationRepository.js';
 
 // Authoritative Kisii sub-county names (docs/mtaa-fix-planning/05-database-schema.md §4.1).

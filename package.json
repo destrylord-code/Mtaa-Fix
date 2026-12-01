@@ -8,7 +8,9 @@
     "predev": "node scripts/check-dev-ports.mjs",
     "dev": "concurrently --kill-others --names \"backend,citizen-frontend,admin-dashboard,government-frontend\" --prefix \"[{name}]\" --prefix-colors \"blue,green,yellow,magenta\" \"npm --prefix backend run dev\" \"npm --prefix citizen-frontend run dev -- --port 3000\" \"npm --prefix admin-dashboard run dev -- --port 3001\" \"npm --prefix government-frontend run dev -- --port 3002\"",
     "predemo": "node scripts/check-dev-ports.mjs",
-    "demo": "concurrently --kill-others --names \"backend,citizen,admin,government\" --prefix \"[{name}]\" --prefix-colors \"blue,green,yellow,magenta\" \"npm --prefix backend run demo\" \"npm --prefix citizen-frontend run dev -- --port 3000\" \"npm --prefix admin-dashboard run dev -- --port 3001\" \"npm --prefix government-frontend run dev -- --port 3002\""
+    "demo": "concurrently --kill-others --names \"backend,citizen,admin,government\" --prefix \"[{name}]\" --prefix-colors \"blue,green,yellow,magenta\" \"npm --prefix backend run demo\" \"npm --prefix citizen-frontend run dev -- --port 3000\" \"npm --prefix admin-dashboard run dev -- --port 3001\" \"npm --prefix government-frontend run dev -- --port 3002\"",
+    "present": "node scripts/present-start.mjs",
+    "reset": "node scripts/present-reset.mjs"
   },
   "devDependencies": {
     "concurrently": "^10.0.6"

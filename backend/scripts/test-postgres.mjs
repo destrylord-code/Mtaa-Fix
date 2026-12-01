@@ -33,7 +33,18 @@ try {
   )`);
   const names = fs.readdirSync(migrationsDir).filter((n) => /^\d/.test(n)).sort();
   for (const name of names) {
-    const script = fs.readFileSync(path.join(migrationsDir, name, 'migration.sql'), 'utf8');
+    let script = fs.readFileSync(path.join(migrationsDir, name, 'migration.sql'), 'utf8');
+    // PGlite (used by this test harness) does not ship the pgcrypto extension.
+    // On a fresh test database these statements are no-ops (application-layer
+    // code hashes tokens; the attachments backfill targets an empty table),
+    // so replace them with plain-SQL equivalents instead of requiring pgcrypto.
+    if (name === '20261114160000_security_and_evidence_integrity') {
+      script = script.replaceAll('gen_random_uuid()::text', "md5(random()::text || clock_timestamp()::text)");
+      script = script.replaceAll(
+        'encode(sha256(convert_to("token", \'UTF8\')), \'hex\')',
+        '"token"',
+      );
+    }
     const started = new Date();
     await client.query(script);
     await client.query(
