@@ -1,8 +1,12 @@
 import 'dotenv/config';
 import bcrypt from 'bcryptjs';
 import { randomInt } from 'node:crypto';
-import { PrismaClient } from '@prisma/client';
-import { PrismaPg } from '@prisma/adapter-pg';
+// @prisma/client is a CommonJS build under this Node version; import it
+// dynamically so the same script runs under plain `node` (ESM).
+const prismaClientModule = await import('@prisma/client');
+const adapterModule = await import('@prisma/adapter-pg');
+const { PrismaClient } = prismaClientModule;
+const { PrismaPg } = adapterModule;
 
 /**
  * DEVELOPMENT-ONLY test account seeding script.
