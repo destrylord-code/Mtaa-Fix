@@ -1,7 +1,7 @@
 import db from '../config/db.js';
 import { scopeReportQuery, buildEscalationScope } from '../services/jurisdiction.js';
 import { getDbHealthMetrics } from '../services/dbHealthMetrics.js';
-import { allReports, findSlaPolicies, withSla } from '../services/slaService.js';
+import { allReports, findSlaPolicies, withSla, computeSlaMetrics } from '../services/slaService.js';
 import { sanitizeReport } from '../services/reportValidation.js';
 import { isDatabaseConnected } from '../repositories/client.js';
 
@@ -91,7 +91,14 @@ export const getDashboardEscalations = async (req, res, next) => {
     return res.json({ status: 'success', total: items.length, degraded, data: { escalations: items, degraded } });
   } catch (error) { next(error); }
 };
+export const getDashboardSla = async (req, res, next) => {
+  try {
+    const metrics = await computeSlaMetrics({ scope: scopeReportQuery(req.user) });
+    return res.json({ status: 'success', data: metrics });
+  } catch (error) { next(error); }
+};
+
 export const getDashboardHealth = async (req, res, next) => {
   try { return res.json({ status: 'success', data: { ...getDbHealthMetrics(), databaseConnected: isDatabaseConnected() } }); } catch (error) { next(error); }
 };
-export default { getDashboardOverview, getDashboardReports, getDashboardCategories, getDashboardDepartments, getDashboardWards, getDashboardPerformance, getDashboardEscalations, getDashboardHealth };
+export default { getDashboardOverview, getDashboardReports, getDashboardCategories, getDashboardDepartments, getDashboardWards, getDashboardPerformance, getDashboardEscalations, getDashboardSla, getDashboardHealth };

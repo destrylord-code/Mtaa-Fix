@@ -8,7 +8,7 @@
     "start": "node index.js",
     "dev": "nodemon index.js",
     "demo": "node scripts/demo-server.mjs",
-    "test": "node tests/test-auth.js && node tests/test-reports.js && node tests/test-categories.js && node tests/test-locations.js && node tests/test-departments.js && node tests/test-officers.js && node tests/test-operations.js && node tests/test-escalation-dashboard-audit.js",
+    "test": "node tests/test-auth.js && node tests/test-reports.js && node tests/test-categories.js && node tests/test-locations.js && node tests/test-departments.js && node tests/test-officers.js && node tests/test-operations.js && node tests/test-escalation-dashboard-audit.js && node tests/test-community.js",
     "test:auth": "node tests/test-auth.js",
     "test:reports": "node tests/test-reports.js",
     "test:categories": "node tests/test-categories.js",
@@ -25,7 +25,8 @@
     "db:migrate": "prisma migrate dev",
     "db:migrate:deploy": "prisma migrate deploy",
     "db:push": "prisma db push",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "db:check": "node scripts/check-schema.mjs"
   },
   "keywords": [],
   "author": "",

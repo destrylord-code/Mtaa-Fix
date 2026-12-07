@@ -58,11 +58,44 @@ export const authenticate = async (req, res, next) => {
   }
 };
 
+/**
+ * Best-effort authentication for routes that are public but personalise their
+ * response (for example: show a resident their own corroboration). A missing,
+ * invalid or inactive session never fails the request — it simply continues
+ * unauthenticated.
+ */
+export const optionalAuthenticate = async (req, res, next) => {
+  const authHeader = req.headers.authorization;
+  const headerToken = authHeader?.startsWith('Bearer ') ? authHeader.split(' ')[1] : null;
+  const cookieToken =
+    req.cookies?.['crs_government_access_token'] ??
+    req.cookies?.['crs_admin_access_token'] ??
+    req.cookies?.['crs_citizen_access_token'] ??
+    req.cookies?.accessToken;
+  const token = headerToken || cookieToken;
+  if (!token) return next();
+
+  try {
+    const decoded = verifyAccessToken(token);
+    if (decoded?.id) {
+      const user = await db.findUserById(decoded.id);
+      if (user?.isActive) {
+        const { password, ...safeUser } = user;
+        req.user = safeUser;
+      }
+    }
+  } catch {
+    // Ignored by design: this middleware must never block a public route.
+  }
+  return next();
+};
+
 export const protect = authenticate;
 export const authMiddleware = authenticate;
 
 export default {
   authenticate,
+  optionalAuthenticate,
   protect,
   authMiddleware,
 };

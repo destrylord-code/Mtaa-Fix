@@ -7,6 +7,12 @@ import { findPossibleDuplicates } from '../services/duplicateDetection.js';
 import { canAccessReport, canChangeStatus, canPerformTransition, scopeReportQuery } from '../services/jurisdiction.js';
 
 import { resolveReportFields, assertOwnedMedia, validateMediaUrls, sanitizeReport } from '../services/reportValidation.js';
+import { getPlatformSettings } from '../services/platformSettings.js';
+import { scoreNewReport, refreshReportPriority, recalculateAllPriorities } from '../services/priorityService.js';
+import { awardContribution } from '../services/civicPoints.js';
+import { corroborationSummary } from '../services/corroboration.js';
+import { issueTrackingKey, trackingKeyMatches, isWellFormedReferenceCode } from '../services/trackingKeys.js';
+import { toTrackingView } from '../services/publicReportView.js';
 
 const extractMediaUrls = (req) => {
   let urls = [];
@@ -35,7 +41,6 @@ export const createReport = async (req, res, next) => {
       description,
       category,
       subCategory,
-      priority = 'MEDIUM',
       location,
       county,
       subCounty,
@@ -43,6 +48,7 @@ export const createReport = async (req, res, next) => {
       latitude,
       longitude,
       isAnonymous = false,
+      affectedScope = 'STREET',
       departmentId,
     } = req.body;
 
@@ -54,13 +60,25 @@ export const createReport = async (req, res, next) => {
     await assertOwnedMedia(mediaUrls, req.user.id);
     const locationFields = await resolveReportFields(req.body);
 
+    // Priority is derived from taxonomy severity, affected scope and the SLA
+    // target — never taken on trust from the client.
+    const settings = await getPlatformSettings();
+    const scoring = await scoreNewReport({
+      subcategoryId: locationFields.subcategoryId,
+      affectedScope,
+    });
+
     const newReport = await db.createReport({
       title,
       description,
       ...locationFields,
       category: locationFields.category || category,
       subCategory: locationFields.subCategory ?? subCategory,
-      priority,
+      priority: scoring.priority,
+      priorityScore: scoring.score,
+      priorityFactors: scoring.factors,
+      priorityComputedAt: new Date(scoring.computedAt),
+      affectedScope,
       status: 'SUBMITTED',
       latitude: latitude ? parseFloat(latitude) : null,
       longitude: longitude ? parseFloat(longitude) : null,
@@ -71,7 +89,9 @@ export const createReport = async (req, res, next) => {
     });
 
     await db.attachMediaToReport(mediaUrls, newReport.id, req.user.id);
-    const routedReport = await applyRoutingRules(newReport);
+    const routedReport = settings['reporting.autoRouteEnabled']
+      ? await applyRoutingRules(newReport)
+      : newReport;
 
     await recordStatusHistory({
       reportId: newReport.id,
@@ -103,8 +123,29 @@ export const createReport = async (req, res, next) => {
       action: 'REPORT_CREATED',
       entityType: 'REPORT',
       entityId: newReport.id,
-      newValue: { status: routedReport.status, category: newReport.category },
+      newValue: {
+        status: routedReport.status,
+        category: newReport.category,
+        priority: scoring.priority,
+        priorityScore: scoring.score,
+      },
     });
+
+    // Civic points are a ledger entry, not a counter: a failure here must not
+    // cost the resident their report.
+    let pointsAwarded = 0;
+    try {
+      const award = await awardContribution({
+        userId: req.user.id,
+        reportId: newReport.id,
+        type: 'REPORT_SUBMITTED',
+        note: `Submitted ${newReport.referenceCode || newReport.id}`,
+        enabled: settings['community.pointsEnabled'],
+      });
+      if (award.awarded) pointsAwarded = award.points;
+    } catch (awardError) {
+      console.error('[CIVIC POINTS] submission award failed', awardError.message);
+    }
 
     const possibleDuplicates = await findPossibleDuplicates({
       title,
@@ -119,6 +160,12 @@ export const createReport = async (req, res, next) => {
       data: {
         report: sanitizeReport(routedReport, req.user),
         possibleDuplicates,
+        priority: {
+          score: scoring.score,
+          factors: scoring.factors,
+          band: scoring.priority,
+        },
+        civicPoints: { awarded: pointsAwarded },
       },
     });
   } catch (error) {
@@ -128,13 +175,191 @@ export const createReport = async (req, res, next) => {
 
 export const createGuestReport = async (req, res, next) => {
   try {
+    const settings = await getPlatformSettings();
+    if (!settings['reporting.allowGuestReports']) {
+      return res.status(403).json({
+        status: 'error',
+        message: 'Anonymous reports are currently closed. Please create an account to report this issue.',
+      });
+    }
+
+    const affectedScope = req.body.affectedScope || 'STREET';
     const fields = await resolveReportFields(req.body);
-    const report = await db.createReport({ ...req.body, ...fields, mediaUrls: [], status: 'SUBMITTED', isAnonymous: true, reporterId: null });
-    const routed = await applyRoutingRules(report);
-    await recordStatusHistory({ reportId: report.id, fromStatus: null, toStatus: routed.status, notes: 'Anonymous report submitted' });
-    await db.createAuditLog({ action: 'GUEST_REPORT_CREATED', entityType: 'REPORT', entityId: report.id, newValue: { status: routed.status, category: routed.category } });
-    return res.status(201).json({ status: 'success', message: 'Your anonymous report was submitted successfully.', data: { report: sanitizeReport(routed) } });
-  } catch (error) { next(error); }
+
+    // A guest report does not need GPS, but responders must be able to find it:
+    // a ward, a landmark or coordinates is required.
+    const hasLocator =
+      Boolean(fields.ward) || Boolean(req.body.location) || fields.latitude != null;
+    if (!hasLocator) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Tell us where the problem is — a ward, a landmark or your GPS location.',
+      });
+    }
+
+    // The tracking key is shown once and never stored: only its HMAC digest is.
+    const { trackingKey, trackingKeyHash } = issueTrackingKey();
+    const scoring = await scoreNewReport({
+      subcategoryId: fields.subcategoryId,
+      affectedScope,
+    });
+
+    const report = await db.createReport({
+      ...req.body,
+      ...fields,
+      location: req.body.location || null,
+      affectedScope,
+      priority: scoring.priority,
+      priorityScore: scoring.score,
+      priorityFactors: scoring.factors,
+      priorityComputedAt: new Date(scoring.computedAt),
+      trackingKeyHash,
+      mediaUrls: [],
+      status: 'SUBMITTED',
+      isAnonymous: true,
+      reporterId: null,
+    });
+
+    const routed = settings['reporting.autoRouteEnabled']
+      ? await applyRoutingRules(report)
+      : report;
+
+    await recordStatusHistory({
+      reportId: report.id,
+      fromStatus: null,
+      toStatus: routed.status,
+      notes: 'Anonymous report submitted',
+    });
+    await db.createAuditLog({
+      action: 'GUEST_REPORT_CREATED',
+      entityType: 'REPORT',
+      entityId: report.id,
+      newValue: { status: routed.status, category: routed.category, priority: scoring.priority },
+    });
+
+    return res.status(201).json({
+      status: 'success',
+      message: 'Your anonymous report was submitted successfully.',
+      data: {
+        report: sanitizeReport(routed),
+        // Shown exactly once. Without it the report cannot be tracked.
+        tracking: {
+          referenceCode: report.referenceCode,
+          trackingKey,
+          warning: 'Keep this tracking key safe. It will not be shown again and is required to follow this report.',
+          trackUrl: '/track',
+        },
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/reports/track/resolution — anonymous residents accept or reject a
+ * proposed resolution using the tracking key issued at submission. Without this,
+ * anonymised reports could never be closed by the person who reported them.
+ */
+export const decideResolutionAsGuest = async (req, res, next) => {
+  try {
+    const { referenceCode, trackingKey, decision, reason, feedback, rating } = req.body;
+    const report = await db.findReportByReferenceCode(referenceCode);
+    if (!report || !report.trackingKeyHash || !trackingKeyMatches(trackingKey, report.trackingKeyHash)) {
+      return res.status(404).json({
+        status: 'error',
+        message: 'No report matches that reference code and tracking key.',
+      });
+    }
+    if (report.status !== 'RESOLVED') {
+      return res.status(409).json({
+        status: 'error',
+        message: 'There is no resolution awaiting your confirmation on this report.',
+      });
+    }
+
+    const accept = decision === 'ACCEPT';
+    const decided = await db.transitionReport(report.id, 'RESOLVED', accept
+      ? {
+          status: 'CLOSED',
+          resolutionStatus: 'ACCEPTED',
+          citizenFeedback: feedback || (rating ? `Rated ${rating}/5` : 'Resolution accepted by the reporter.'),
+        }
+      : {
+          status: 'IN_PROGRESS',
+          resolutionStatus: 'REJECTED',
+          rejectionReason: reason || feedback,
+        });
+    if (!decided) {
+      return res.status(409).json({ status: 'error', message: 'This resolution has already been reviewed.' });
+    }
+
+    await db.createCitizenVerification({
+      reportId: report.id,
+      citizenId: null,
+      officerId: null,
+      outcome: accept ? 'CONFIRMED' : 'REJECTED',
+      notes: accept ? 'Resolution accepted by anonymous reporter.' : `Resolution rejected: ${reason || feedback}`,
+    });
+    await recordStatusHistory({
+      reportId: report.id,
+      fromStatus: 'RESOLVED',
+      toStatus: accept ? 'CLOSED' : 'IN_PROGRESS',
+      notes: accept ? 'Resolution accepted by anonymous reporter' : `Resolution rejected: ${reason || feedback}`,
+    });
+    await db.createAuditLog({
+      action: accept ? 'GUEST_RESOLUTION_ACCEPTED' : 'GUEST_RESOLUTION_REJECTED',
+      entityType: 'REPORT',
+      entityId: report.id,
+      previousValue: { status: 'RESOLVED' },
+      newValue: { status: accept ? 'CLOSED' : 'IN_PROGRESS', rating: rating ?? null },
+    });
+
+    const history = await getStatusHistory(report.id);
+    const refreshed = await db.findReportById(report.id);
+    return res.status(200).json({
+      status: 'success',
+      message: accept
+        ? 'Thank you — the report is now closed.'
+        : 'Your feedback has reopened the report for further work.',
+      data: { report: toTrackingView(refreshed, history) },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/** POST /api/reports/track — anonymous status lookup (reference + key). */
+export const trackReport = async (req, res, next) => {
+  try {
+    const { referenceCode, trackingKey } = req.body;
+    if (!isWellFormedReferenceCode(referenceCode)) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'That reference code is not in the expected format (for example MTAB123).',
+      });
+    }
+    const report = await db.findReportByReferenceCode(referenceCode);
+    // Deliberately identical response for "unknown code" and "wrong key" so the
+    // endpoint cannot be used to enumerate valid reference codes.
+    if (!report || !report.trackingKeyHash || !trackingKeyMatches(trackingKey, report.trackingKeyHash)) {
+      return res.status(404).json({
+        status: 'error',
+        message: 'No report matches that reference code and tracking key.',
+      });
+    }
+
+    const history = await getStatusHistory(report.id);
+    return res.status(200).json({
+      status: 'success',
+      data: {
+        report: toTrackingView(report, history),
+        corroboration: await corroborationSummary(report.id),
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
 };
 
 export const getReports = async (req, res, next) => {
@@ -195,6 +420,15 @@ export const getReport = async (req, res, next) => {
       status: 'success',
       data: {
         report: sanitizeReport(report, req.user),
+        corroboration: await corroborationSummary(report.id),
+        priority: {
+          score: report.priorityScore ?? null,
+          band: report.priority,
+          factors: report.priorityFactors || [],
+          computedAt: report.priorityComputedAt || null,
+          overridden: Boolean(report.priorityOverride),
+          overrideReason: report.priorityOverrideReason || null,
+        },
       },
     });
   } catch (error) {
@@ -469,6 +703,34 @@ export const changeStatus = async (req, res, next) => {
       newValue: { status },
     });
 
+    // Civic milestones are recorded on the resident's ledger. A ledger failure
+    // must not roll back a legitimate operational status change.
+    try {
+      const settings = await getPlatformSettings();
+      const reporterId = updated.reporterId || existing.reporterId;
+      if (reporterId && status === 'VERIFIED') {
+        await awardContribution({
+          userId: reporterId,
+          reportId: id,
+          type: 'REPORT_VERIFIED',
+          note: `Report ${updated.referenceCode || id} verified`,
+          enabled: settings['community.pointsEnabled'],
+        });
+      }
+      if (reporterId && status === 'RESOLVED') {
+        await awardContribution({
+          userId: reporterId,
+          reportId: id,
+          type: 'REPORT_RESOLVED',
+          note: `Report ${updated.referenceCode || id} resolved`,
+          enabled: settings['community.pointsEnabled'],
+        });
+      }
+      await refreshReportPriority(id);
+    } catch (ledgerError) {
+      console.error('[STATUS] post-transition bookkeeping failed', ledgerError.message);
+    }
+
     return res.status(200).json({
       status: 'success',
       message: `Report status updated to '${status}'.`,
@@ -529,6 +791,20 @@ export const acceptResolution = async (req, res, next) => {
 
     await recordStatusHistory({ reportId: id, fromStatus: existing.status, toStatus: 'CLOSED', notes: feedback || 'Resolution accepted by citizen', actorId: req.user.id });
     await db.createAuditLog({ actorId: req.user.id, action: 'REPORT_RESOLUTION_ACCEPTED', entityType: 'REPORT', entityId: id, previousValue: { status: existing.status }, newValue: { status: 'CLOSED', rating } });
+    try {
+      const settings = await getPlatformSettings();
+      if (existing.reporterId) {
+        await awardContribution({
+          userId: existing.reporterId,
+          reportId: id,
+          type: 'RESOLUTION_CONFIRMED',
+          note: `Resolution confirmed for ${existing.referenceCode || id}`,
+          enabled: settings['community.pointsEnabled'],
+        });
+      }
+    } catch (ledgerError) {
+      console.error('[RESOLUTION] civic award failed', ledgerError.message);
+    }
     await notifyReportStatus(updated, 'CLOSED', feedback);
     return res.status(200).json({
       status: 'success',
@@ -727,6 +1003,93 @@ export const filterReports = async (req, res, next) => {
   }
 };
 
+/**
+ * PATCH /api/reports/:id/priority — manual override by an authorised officer.
+ * The automated engine will never overwrite an overridden report; the reason
+ * and the officer are stored so the decision can be reviewed.
+ */
+export const overridePriority = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const { priority, reason } = req.body;
+
+    const existing = await db.findReportById(id);
+    if (!existing) {
+      return res.status(404).json({ status: 'error', message: 'Report not found.' });
+    }
+    if (!canAccessReport(req.user, existing)) {
+      return res.status(403).json({
+        status: 'error',
+        message: 'Forbidden: Report is outside your jurisdiction.',
+      });
+    }
+
+    const updated = await db.updateReport(id, {
+      priority,
+      priorityOverride: true,
+      priorityOverrideReason: reason,
+      priorityOverriddenById: req.user.id,
+      priorityOverriddenAt: new Date(),
+    });
+
+    await db.createAuditLog({
+      actorId: req.user.id,
+      action: 'REPORT_PRIORITY_OVERRIDDEN',
+      entityType: 'REPORT',
+      entityId: id,
+      previousValue: { priority: existing.priority, priorityOverride: existing.priorityOverride },
+      newValue: { priority, reason },
+    });
+
+    if (updated.reporterId) {
+      await notifyUser(
+        updated.reporterId,
+        'Report priority adjusted',
+        `An officer reviewed your report ${updated.referenceCode || ''} and set its priority to ${priority}.`,
+        'INFO'
+      );
+    }
+
+    return res.status(200).json({
+      status: 'success',
+      message: `Priority set to ${priority}.`,
+      data: {
+        report: sanitizeReport(updated, req.user),
+        priority: {
+          band: updated.priority,
+          score: updated.priorityScore ?? null,
+          factors: updated.priorityFactors || [],
+          overridden: true,
+          overrideReason: reason,
+        },
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/** POST /api/reports/recalculate-priorities — administrative maintenance job. */
+export const recalculatePriorities = async (req, res, next) => {
+  try {
+    const result = await recalculateAllPriorities();
+    await db.createAuditLog({
+      actorId: req.user.id,
+      action: 'REPORT_PRIORITIES_RECALCULATED',
+      entityType: 'REPORT',
+      entityId: 'batch',
+      newValue: result,
+    });
+    return res.status(200).json({
+      status: 'success',
+      message: `Recalculated priority for ${result.updated} report(s).`,
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const getReportDownload = async (req, res, next) => {
   try {
     const { id } = req.params;
@@ -822,4 +1185,9 @@ export default {
   partialResolution,
   searchReports,
   filterReports,
+  createGuestReport,
+  trackReport,
+  decideResolutionAsGuest,
+  overridePriority,
+  recalculatePriorities,
 };

@@ -14,6 +14,11 @@ import {
   Download,
   Printer,
   Copy,
+  Users,
+  ThumbsUp,
+  ThumbsDown,
+  MessageSquarePlus,
+  Loader2,
 } from "lucide-react";
 import Image from "next/image";
 import BrandLogo from "../../components/BrandLogo";
@@ -209,6 +214,11 @@ export default function ReportDetailsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [copiedId, setCopiedId] = useState("");
+  const [corroboration, setCorroboration] = useState(null);
+  const [corroborationBusy, setCorroborationBusy] = useState("");
+  const [corroborationNote, setCorroborationNote] = useState("");
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [corroborationMessage, setCorroborationMessage] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -265,6 +275,20 @@ export default function ReportDetailsPage() {
               ? historyData.data.history
               : []
           );
+
+        // Community verification is readable by anyone (pseudonymous), and is
+        // personalised for the signed-in resident.
+        const corroborationRes = await fetch(
+          `${API_BASE_URL}/api/reports/${encodeURIComponent(id)}/corroborations`,
+          {
+            headers: { Authorization: `Bearer ${token}` },
+            cache: "no-store",
+          },
+        );
+        if (corroborationRes.ok) {
+          const corroborationData = await corroborationRes.json().catch(() => ({}));
+          if (!cancelled) setCorroboration(corroborationData?.data || null);
+        }
       } catch (err) {
         if (!cancelled) setError(err.message);
       } finally {
@@ -325,6 +349,88 @@ export default function ReportDetailsPage() {
   const shortReportId = report.referenceCode || report.id || "";
 
   const isResolved = report.status === "RESOLVED";
+
+  const corroborationSummary = corroboration?.summary || {
+    confirmed: 0,
+    disputed: 0,
+    additionalInfo: 0,
+    threshold: 3,
+    communityConfirmed: false,
+  };
+  const myCorroboration = corroboration?.mine || null;
+  const isReporter = Boolean(corroboration?.isReporter);
+  const corroborationClosed = [
+    "CLOSED",
+    "REJECTED",
+    "DUPLICATE",
+    "CANCELLED",
+  ].includes(normalizeStatus(report.status));
+
+  async function sendCorroboration(outcome, note = "") {
+    setCorroborationBusy(outcome);
+    setCorroborationMessage("");
+    try {
+      const res = await fetch(
+        `${API_BASE_URL}/api/reports/${encodeURIComponent(report.id)}/corroborations`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ outcome, ...(note.trim() ? { note: note.trim() } : {}) }),
+        },
+      );
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(payload?.message || "Could not record your verification.");
+      const refreshed = await fetch(
+        `${API_BASE_URL}/api/reports/${encodeURIComponent(report.id)}/corroborations`,
+        { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" },
+      );
+      const refreshedData = refreshed.ok ? await refreshed.json().catch(() => ({})) : {};
+      setCorroboration(refreshedData?.data || null);
+      setNoteOpen(false);
+      setCorroborationNote("");
+      setCorroborationMessage(
+        payload?.data?.pointsAwarded
+          ? `Recorded. You earned ${payload.data.pointsAwarded} civic points.`
+          : payload?.message || "Recorded.",
+      );
+    } catch (err) {
+      setCorroborationMessage(err.message);
+    } finally {
+      setCorroborationBusy("");
+    }
+  }
+
+  async function withdrawCorroboration() {
+    setCorroborationBusy("WITHDRAW");
+    setCorroborationMessage("");
+    try {
+      const res = await fetch(
+        `${API_BASE_URL}/api/reports/${encodeURIComponent(report.id)}/corroborations`,
+        { method: "DELETE", headers: { Authorization: `Bearer ${token}` } },
+      );
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(payload?.message || "Could not withdraw your verification.");
+      setCorroboration((current) => ({
+        ...(current || {}),
+        mine: null,
+        summary: payload?.data?.summary || current?.summary,
+      }));
+      setCorroborationMessage("Your verification was withdrawn.");
+    } catch (err) {
+      setCorroborationMessage(err.message);
+    } finally {
+      setCorroborationBusy("");
+    }
+  }
+
+  const OUTCOME_LABELS = {
+    CONFIRMED: "Confirmed this issue",
+    DISPUTED: "Disputed this issue",
+    ADDITIONAL_INFO: "Added information",
+  };
   const isAwaitingVerification =
     statusKey === "AWAITING_CITIZEN_VERIFICATION" ||
     statusKey === "RESOLUTION_SUBMITTED";
@@ -509,6 +615,159 @@ export default function ReportDetailsPage() {
                   </div>
                 </div>
               )}
+              <div className="mb-8 rounded-xl border border-[#dce2d8] bg-[#fdfdf9] p-6">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h3 className="flex items-center gap-2 text-sm font-semibold text-[#173c32]">
+                      <Users className="h-4 w-4" aria-hidden="true" />
+                      Community verification
+                    </h3>
+                    <p className="mt-1 text-xs text-[#687468]">
+                      {corroborationSummary.confirmed} of {corroborationSummary.threshold} neighbour
+                      confirmations recorded. Neighbours can confirm the issue is real, dispute it,
+                      or add detail.
+                    </p>
+                  </div>
+                  <span
+                    className={`rounded-full border px-3 py-1 text-xs font-semibold ${
+                      corroborationSummary.communityConfirmed
+                        ? "border-[#b8d9c4] bg-[#e5f3eb] text-[#187a58]"
+                        : "border-[#e3d9c2] bg-[#f0ebd9] text-[#66572f]"
+                    }`}
+                  >
+                    {corroborationSummary.communityConfirmed
+                      ? "Community confirmed"
+                      : "Awaiting neighbours"}
+                  </span>
+                </div>
+
+                <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-[#e8eee9]">
+                  <div
+                    className="h-full rounded-full bg-[#244637] transition-all"
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        Math.round(
+                          (corroborationSummary.confirmed /
+                            Math.max(1, corroborationSummary.threshold)) *
+                            100,
+                        ),
+                      )}%`,
+                    }}
+                  />
+                </div>
+                <div className="mt-3 flex flex-wrap gap-4 text-xs text-[#59675b]">
+                  <span>{corroborationSummary.confirmed} confirmed</span>
+                  <span>{corroborationSummary.disputed} disputed</span>
+                  <span>{corroborationSummary.additionalInfo} added information</span>
+                </div>
+
+                {isReporter ? (
+                  <p className="mt-4 rounded-lg bg-[#eff1e9] px-3 py-2 text-xs text-[#59675b]">
+                    You reported this issue, so you cannot verify it yourself. Share the report so
+                    neighbours can confirm it.
+                  </p>
+                ) : corroborationClosed ? (
+                  <p className="mt-4 text-xs text-[#687468]">
+                    This report is closed and no longer accepts community input.
+                  </p>
+                ) : (
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={Boolean(corroborationBusy)}
+                      onClick={() => sendCorroboration("CONFIRMED")}
+                      className="inline-flex items-center gap-2 rounded-lg bg-[#244637] px-4 py-2 text-xs font-semibold text-white hover:bg-[#19372a] disabled:opacity-60"
+                    >
+                      {corroborationBusy === "CONFIRMED" ? (
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <ThumbsUp className="h-4 w-4" aria-hidden="true" />
+                      )}
+                      {myCorroboration?.outcome === "CONFIRMED" ? "Confirmed" : "Confirm this issue"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(corroborationBusy)}
+                      onClick={() => sendCorroboration("DISPUTED")}
+                      className="inline-flex items-center gap-2 rounded-lg border border-[#f1c9c2] px-4 py-2 text-xs font-semibold text-[#8b392f] hover:bg-[#fff3f0] disabled:opacity-60"
+                    >
+                      {corroborationBusy === "DISPUTED" ? (
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <ThumbsDown className="h-4 w-4" aria-hidden="true" />
+                      )}
+                      {myCorroboration?.outcome === "DISPUTED" ? "Disputed" : "Dispute"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(corroborationBusy)}
+                      onClick={() => setNoteOpen((open) => !open)}
+                      className="inline-flex items-center gap-2 rounded-lg border border-[#dce2d8] px-4 py-2 text-xs font-semibold text-[#244637] hover:bg-[#eff1e9] disabled:opacity-60"
+                    >
+                      <MessageSquarePlus className="h-4 w-4" aria-hidden="true" />
+                      Add information
+                    </button>
+                    {myCorroboration && (
+                      <button
+                        type="button"
+                        disabled={Boolean(corroborationBusy)}
+                        onClick={withdrawCorroboration}
+                        className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-[#687468] underline hover:text-[#243329] disabled:opacity-60"
+                      >
+                        {corroborationBusy === "WITHDRAW" ? "Withdrawing…" : "Withdraw my verification"}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {noteOpen && (
+                  <div className="mt-3">
+                    <label htmlFor="corroboration-note" className="text-xs font-semibold text-[#31543a]">
+                      What can you add?
+                    </label>
+                    <textarea
+                      id="corroboration-note"
+                      value={corroborationNote}
+                      onChange={(event) => setCorroborationNote(event.target.value)}
+                      maxLength={500}
+                      rows={3}
+                      className="mt-1 w-full rounded-lg border border-[#dce2d8] bg-white p-3 text-sm text-[#243329] focus:border-[#244637] focus:outline-none"
+                      placeholder="For example: the water is still rising near the market gate."
+                    />
+                    <div className="mt-2 flex items-center justify-between">
+                      <span className="text-xs text-[#687468]">{corroborationNote.length}/500</span>
+                      <button
+                        type="button"
+                        disabled={Boolean(corroborationBusy) || corroborationNote.trim().length < 3}
+                        onClick={() => sendCorroboration("ADDITIONAL_INFO", corroborationNote)}
+                        className="rounded-lg bg-[#244637] px-4 py-2 text-xs font-semibold text-white hover:bg-[#19372a] disabled:opacity-60"
+                      >
+                        Submit information
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {corroborationMessage && (
+                  <p className="mt-3 text-xs font-medium text-[#31543a]" role="status">
+                    {corroborationMessage}
+                  </p>
+                )}
+
+                {Array.isArray(corroboration?.corroborations) && corroboration.corroborations.length > 0 && (
+                  <ul className="mt-4 space-y-2 border-t border-[#eef1e9] pt-4">
+                    {corroboration.corroborations.slice(0, 5).map((entry) => (
+                      <li key={entry.id} className="text-xs text-[#59675b]">
+                        <span className="font-semibold text-[#243329]">{entry.resident}</span>{" "}
+                        {OUTCOME_LABELS[entry.outcome] || "Responded"}
+                        {entry.note ? ` — “${entry.note}”` : ""}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
               {isAwaitingVerification && (
                   <div className="mb-8 border border-[#b8d9c4] rounded-xl bg-[#e5f3eb] p-6">
                     <h3 className="mb-3 text-sm font-semibold text-[#187a58]">Resolution verification</h3>

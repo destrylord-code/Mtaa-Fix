@@ -6,7 +6,6 @@ import { locationSearchQuerySchema } from '../validators/locationValidator.js';
 const router = express.Router();
 const getRoute = (path, ...handlers) => {
   router.get(path, ...handlers);
-  router.get(`/api/locations${path === '/' ? '' : path}`, ...handlers);
 };
 
 getRoute('/counties', validate(locationSearchQuerySchema, 'query'), getCounties);

@@ -74,6 +74,14 @@ export const updateProfileSchema = z.object({
   email: z.string().trim().email().max(254).optional(),
   phone: z.string().trim().regex(/^[+0-9\s-]{7,20}$/).optional().or(z.literal('')),
   avatarUrl: z.string().url().max(2048).refine((v) => v.startsWith('https://') || /^\/uploads\//.test(v)).optional().or(z.literal('')),
+  // Public display name used on corroboration lists and leaderboards.
+  pseudonym: z
+    .string()
+    .trim()
+    .min(3, 'Pseudonym must be at least 3 characters')
+    .max(32, 'Pseudonym must be 32 characters or fewer')
+    .regex(/^[A-Za-z0-9][A-Za-z0-9 ._-]*$/, 'Use letters, numbers, spaces, dots, dashes or underscores')
+    .optional(),
 }).strict().refine((v) => Object.keys(v).length > 0, 'No profile changes supplied');
 
 export const authHandoffSchema = z.object({

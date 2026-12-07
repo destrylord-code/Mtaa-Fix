@@ -30,6 +30,7 @@ export const subcategoryRepository = {
       description: data.description ? data.description.trim() : null,
       defaultPriority: data.defaultPriority || 'MEDIUM',
       slaHours: typeof data.slaHours === 'number' ? data.slaHours : 48,
+      severity: Number.isInteger(Number(data.severity)) ? Number(data.severity) : 3,
       isActive: data.isActive !== false,
       createdAt: new Date(),
       updatedAt: new Date(),

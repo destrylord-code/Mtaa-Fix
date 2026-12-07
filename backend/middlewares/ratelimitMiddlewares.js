@@ -36,8 +36,25 @@ export const guestReportLimiter = rateLimit({
   },
 });
 
+/**
+ * Anonymous tracking lookups are unauthenticated and compare a secret key, so
+ * they are rate-limited to make brute-force enumeration impractical.
+ */
+export const trackingLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  skip: () => process.env.NODE_ENV === 'test',
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    status: 'error',
+    message: 'Too many tracking attempts. Please try again in 15 minutes.',
+  },
+});
+
 export default {
   authLimiter,
   sensitiveAuthLimiter,
   guestReportLimiter,
+  trackingLimiter,
 };

@@ -18,15 +18,12 @@ const router = express.Router();
 const adminOnly = [authenticate, authorizeRoles('ADMIN', 'SUPER_ADMIN')];
 const getRoute = (path, ...handlers) => {
   router.get(path, ...handlers);
-  router.get(`/api/users${path === '/' ? '' : path}`, ...handlers);
 };
 const postRoute = (path, ...handlers) => {
   router.post(path, ...handlers);
-  router.post(`/api/users${path === '/' ? '' : path}`, ...handlers);
 };
 const putRoute = (path, ...handlers) => {
   router.put(path, ...handlers);
-  router.put(`/api/users${path === '/' ? '' : path}`, ...handlers);
 };
 
 getRoute('/', validate(userQuerySchema, 'query'), ...adminOnly, getUsers);

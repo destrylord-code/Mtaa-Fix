@@ -25,6 +25,9 @@ import officialRoutes from './routes/officialroutes.js';
 import escalationRoutes from './routes/escalationroutes.js';
 import dashboardRoutes from './routes/dashboardroutes.js';
 import auditLogRoutes from './routes/auditlogroutes.js';
+import contributionRoutes from './routes/contributionroutes.js';
+import settingsRoutes from './routes/settingsroutes.js';
+import mapRoutes from './routes/maproutes.js';
 import uploadRoutes from './routes/uploadRoutes.js';
 import { downloadUpload } from './controllers/uploadController.js';
 import { authenticate } from './middlewares/authMiddleware.js';
@@ -173,6 +176,10 @@ app.get('/', (req, res) => {
       resolutions: '/api/resolutions',
       followUps: '/api/follow-ups',
       auditLogs: '/api/audit-logs',
+      contributions: '/api/contributions',
+      settings: '/api/settings',
+      map: '/api/map/reports',
+      sla: '/api/dashboard/sla',
       health: '/health',
     },
   });
@@ -198,6 +205,9 @@ app.use('/api/officials', officialRoutes);
 app.use('/api/escalations', escalationRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/audit-logs', auditLogRoutes);
+app.use('/api/contributions', contributionRoutes);
+app.use('/api/settings', settingsRoutes);
+app.use('/api/map', mapRoutes);
 app.use('/api/inspections', fieldInspectionRoutes);
 app.use('/api/work-updates', workUpdateRoutes);
 app.use('/api/resolutions', resolutionRoutes);

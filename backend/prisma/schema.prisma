@@ -110,6 +110,29 @@ enum OfficialType {
   OTHER
 }
 
+enum AffectedScope {
+  SINGLE_PERSON
+  HOUSEHOLD
+  STREET
+  VILLAGE
+  WARD_WIDE
+}
+
+enum CorroborationOutcome {
+  CONFIRMED
+  DISPUTED
+  ADDITIONAL_INFO
+}
+
+enum ContributionType {
+  REPORT_SUBMITTED
+  REPORT_VERIFIED
+  CORROBORATION_UPHELD
+  CORROBORATION_REJECTED
+  RESOLUTION_CONFIRMED
+  REPORT_RESOLVED
+}
+
 // ---------------------------------------------------------------------------
 // Models
 // ---------------------------------------------------------------------------
@@ -133,6 +156,8 @@ model User {
   wardId                String?
   address               String?
   avatarUrl             String?
+  pseudonym             String?              @unique
+  erasedAt              DateTime?
   departmentId          String?
   department            Department?         @relation("UserDepartment", fields: [departmentId], references: [id], onDelete: SetNull)
   createdAt             DateTime            @default(now())
@@ -164,6 +189,9 @@ model User {
   officials           Official[]          @relation("OfficialOfUser")
   uploadedAttachments ReportAttachment[] @relation("AttachmentOwner")
   citizenVerifications CitizenVerification[] @relation("VerificationCitizen")
+  corroborations       ReportVerification[]  @relation("CorroborationByUser")
+  contributionEvents   ContributionEvent[]    @relation("ContributionEventsOfUser")
+  settingsUpdated      SystemSetting[]        @relation("SettingUpdater")
 
   @@index([wardId])
   @@index([subCountyId])
@@ -325,6 +353,7 @@ model Subcategory {
   displayOrder    Int            @default(0)
   defaultPriority ReportPriority @default(MEDIUM)
   slaHours        Int            @default(48)
+  severity        Int            @default(3)
   isActive        Boolean        @default(true)
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
@@ -377,6 +406,21 @@ model Report {
   resolutionStatus    ResolutionStatus?
   citizenFeedback     String?
   rejectionReason     String?
+  affectedScope       AffectedScope     @default(STREET)
+  trackingKeyHash     String?
+
+  // Participatory verification (community corroboration)
+  corroborationCount  Int               @default(0)
+  disputeCount        Int               @default(0)
+
+  // Explainable priority scoring
+  priorityScore        Float?
+  priorityFactors      Json?
+  priorityComputedAt   DateTime?
+  priorityOverride     Boolean   @default(false)
+  priorityOverrideReason String?
+  priorityOverriddenById String?
+  priorityOverriddenAt DateTime?
 
   createdAt           DateTime          @default(now())
   updatedAt           DateTime          @updatedAt
@@ -393,6 +437,8 @@ model Report {
   attachments         ReportAttachment[]  @relation("AttachmentOfReport")
   duplicates          DuplicateLink[]    @relation("DuplicateLinkOfReport")
   duplicateOfLinks    DuplicateLink[]    @relation("DuplicateOfReport")
+  corroborations      ReportVerification[] @relation("CorroborationsOfReport")
+  contributions       ContributionEvent[]  @relation("ContributionOfReport")
   @@index([status])
   @@index([category])
   @@index([categoryId])
@@ -505,7 +551,9 @@ model ReportStatusHistory {
   id         String   @id @default(uuid())
   reportId   String
   report     Report   @relation("HistoryOfReport", fields: [reportId], references: [id], onDelete: Cascade)
-  fromStatus String?
+  // The database column has been a ReportStatus enum since the research
+  // requirements migration; the schema previously declared String? and drifted.
+  fromStatus ReportStatus?
   toStatus   ReportStatus
   notes      String?
   actorId    String?
@@ -743,4 +791,52 @@ model ReportAttachment {
   @@index([reportId])
   @@index([ownerId])
   @@map("report_attachments")
+}
+
+// ---------------------------------------------------------------------------
+// Participatory verification, civic contribution and platform settings
+// ---------------------------------------------------------------------------
+
+model ReportVerification {
+  id        String              @id @default(uuid())
+  reportId  String
+  report    Report              @relation("CorroborationsOfReport", fields: [reportId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User                @relation("CorroborationByUser", fields: [userId], references: [id], onDelete: Cascade)
+  outcome   CorroborationOutcome
+  note      String?
+  createdAt DateTime            @default(now())
+
+  @@unique([reportId, userId])
+  @@index([reportId])
+  @@index([userId])
+  @@map("report_verifications")
+}
+
+model ContributionEvent {
+  id        String           @id @default(uuid())
+  userId    String
+  user      User             @relation("ContributionEventsOfUser", fields: [userId], references: [id], onDelete: Cascade)
+  reportId  String?
+  report    Report?          @relation("ContributionOfReport", fields: [reportId], references: [id], onDelete: SetNull)
+  type      ContributionType
+  points    Int              @default(0)
+  weight    Float            @default(1)
+  verified  Boolean          @default(true)
+  note      String?
+  createdAt DateTime         @default(now())
+
+  @@index([userId, createdAt])
+  @@index([reportId])
+  @@map("contribution_events")
+}
+
+model SystemSetting {
+  key         String   @id
+  value       String
+  updatedById String?
+  updatedBy   User?    @relation("SettingUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  updatedAt   DateTime @updatedAt
+
+  @@map("system_settings")
 }

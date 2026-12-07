@@ -18,19 +18,15 @@ import {
 const router = express.Router();
 const getRoute = (path, ...handlers) => {
   router.get(path, ...handlers);
-  router.get(`/api/departments${path === '/' ? '' : path}`, ...handlers);
 };
 const postRoute = (path, ...handlers) => {
   router.post(path, ...handlers);
-  router.post(`/api/departments${path === '/' ? '' : path}`, ...handlers);
 };
 const putRoute = (path, ...handlers) => {
   router.put(path, ...handlers);
-  router.put(`/api/departments${path === '/' ? '' : path}`, ...handlers);
 };
 const deleteRoute = (path, ...handlers) => {
   router.delete(path, ...handlers);
-  router.delete(`/api/departments${path === '/' ? '' : path}`, ...handlers);
 };
 
 getRoute('/', validate(departmentQuerySchema, 'query'), getDepartments);

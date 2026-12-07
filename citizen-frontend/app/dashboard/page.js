@@ -8,6 +8,7 @@ import Overview from "./components/Overview";
 import ReportForm from "./components/ReportForm";
 import MyReports from "./components/MyReports";
 import Profile from "./components/Profile";
+import CivicImpact from "./components/CivicImpact";
 import ProfilePill from './components/ProfilePill';
 import {
   ArrowRight,
@@ -20,6 +21,7 @@ import {
   PanelLeftOpen,
   Menu,
   LogOut,
+  Award,
 } from "lucide-react";
 
 const API_BASE_URL = (
@@ -32,6 +34,7 @@ const navigation = [
   { name: "Overview", icon: LayoutDashboard },
   { name: "Report an Issue", icon: CirclePlus },
   { name: "My Reports", icon: ClipboardList },
+  { name: "Civic Impact", icon: Award },
   { name: "My Profile", icon: UserRound },
 ];
 
@@ -434,6 +437,9 @@ export default function CitizenDashboard() {
             )}
             {activePage === "My Reports" && (
               <MyReports token={token} onReportClick={() => navigateTo("Report an Issue")} />
+            )}
+            {activePage === "Civic Impact" && (
+              <CivicImpact token={token} />
             )}
             {activePage === "My Profile" && (
               <Profile token={token} user={user} reports={reports} onLogout={handleLogout} />

@@ -56,6 +56,37 @@ const CATEGORIES = [
   { code: 'SAFETY', name: 'Public Safety & Hazards', departmentCode: 'DISASTER' },
 ];
 
+/**
+ * Service targets and baseline severity per category. Severity feeds the
+ * explainable priority score, so the taxonomy itself must carry a defensible
+ * risk level rather than every item defaulting to "medium".
+ */
+const CATEGORY_SLA_HOURS = {
+  ROADS: 72,
+  WATER: 48,
+  DRAINAGE: 24,
+  WASTE: 48,
+  LIGHTING: 72,
+  FACILITIES: 120,
+  SAFETY: 24,
+};
+
+const SEVERITY_RULES = [
+  [/live wire|exposed cable|electrocution|fire outbreak|gas leak/i, 5],
+  [/active flooding|flash flood|open sewage|sewage entering|collapsed|sinkhole|damaged bridge/i, 5],
+  [/burst pipe|blocked or impassable|contaminated|dangerous|falling|overflowing sewer|open or uncovered/i, 4],
+  [/leak|overflow|uncollected|illegal dump|broken traffic light|no water|outage/i, 3],
+];
+
+function severityFor(categoryCode, name) {
+  for (const [pattern, severity] of SEVERITY_RULES) {
+    if (pattern.test(name)) return severity;
+  }
+  if (categoryCode === 'SAFETY') return 4;
+  if (categoryCode === 'DRAINAGE') return 3;
+  return 3;
+}
+
 const SUBCATEGORY_SEED = {
   ROADS: [
     'Pothole',
@@ -296,15 +327,27 @@ try {
       },
     });
     for (const [order, name] of (SUBCATEGORY_SEED[category.code] ?? []).entries()) {
+      const severity = severityFor(category.code, name);
+      const slaHours = CATEGORY_SLA_HOURS[category.code] ?? 72;
       await prisma.subcategory.upsert({
         where: { categoryId_name: { categoryId: record.id, name } },
-        update: { displayOrder: order, isActive: true, isOther: name.startsWith('Other') },
+        update: {
+          displayOrder: order,
+          isActive: true,
+          isOther: name.startsWith('Other'),
+          severity,
+          slaHours,
+          defaultPriority: severity >= 5 ? 'HIGH' : 'MEDIUM',
+        },
         create: {
           categoryId: record.id,
           name,
           displayOrder: order,
           isActive: true,
           isOther: name.startsWith('Other'),
+          severity,
+          slaHours,
+          defaultPriority: severity >= 5 ? 'HIGH' : 'MEDIUM',
         },
       });
       subcategoryCount += 1;
