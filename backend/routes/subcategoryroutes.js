@@ -21,27 +21,22 @@ const router = express.Router();
 
 const getRoute = (path, ...handlers) => {
   router.get(path, ...handlers);
-  router.get(`/api/subcategories${path === '/' ? '' : path}`, ...handlers);
 };
 
 const postRoute = (path, ...handlers) => {
   router.post(path, ...handlers);
-  router.post(`/api/subcategories${path === '/' ? '' : path}`, ...handlers);
 };
 
 const putRoute = (path, ...handlers) => {
   router.put(path, ...handlers);
-  router.put(`/api/subcategories${path === '/' ? '' : path}`, ...handlers);
 };
 
 const patchRoute = (path, ...handlers) => {
   router.patch(path, ...handlers);
-  router.patch(`/api/subcategories${path === '/' ? '' : path}`, ...handlers);
 };
 
 const deleteRoute = (path, ...handlers) => {
   router.delete(path, ...handlers);
-  router.delete(`/api/subcategories${path === '/' ? '' : path}`, ...handlers);
 };
 
 // 1. GET /api/subcategories - View all subcategories (optional ?categoryId=...)

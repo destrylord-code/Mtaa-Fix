@@ -7,6 +7,10 @@ export const createReportSchema = z.object({
   category: z.string().trim().min(2, 'Category is required'),
   subCategory: z.string().trim().optional(),
   priority: z.enum(['LOW', 'MEDIUM', 'HIGH', 'URGENT', 'CRITICAL']).optional().default('MEDIUM'),
+  affectedScope: z
+    .enum(['SINGLE_PERSON', 'HOUSEHOLD', 'STREET', 'VILLAGE', 'WARD_WIDE'])
+    .optional()
+    .default('STREET'),
   location: z.string().trim().max(200).optional(),
   county: z.string().trim().optional(),
   subCounty: z.string().trim().optional(),
@@ -29,11 +33,9 @@ export const createGuestReportSchema = createReportSchema.extend({
     .trim()
     .min(10, 'Description must be at least 10 characters')
     .max(5000, 'Description must be 5000 characters or fewer'),
-  location: z
-    .string()
-    .trim()
-    .min(3, 'Location must be at least 3 characters')
-    .max(200, 'Location must be 200 characters or fewer'),
+  // A guest report needs *some* locator, but not necessarily free text: a ward
+  // or GPS point is equally usable. The controller enforces "at least one".
+  location: z.string().trim().max(200).optional(),
 });
 
 export const updateReportSchema = z.object({
@@ -42,6 +44,7 @@ export const updateReportSchema = z.object({
   category: z.string().trim().min(2).optional(),
   subCategory: z.string().trim().optional(),
   priority: z.enum(['LOW', 'MEDIUM', 'HIGH', 'URGENT', 'CRITICAL']).optional(),
+  affectedScope: z.enum(['SINGLE_PERSON', 'HOUSEHOLD', 'STREET', 'VILLAGE', 'WARD_WIDE']).optional(),
   location: z.string().trim().max(200).optional(),
   county: z.string().trim().optional(),
   subCounty: z.string().trim().optional(),
@@ -119,6 +122,52 @@ export const searchReportsQuerySchema = z.object({
   limit: z.union([z.number(), z.string()]).optional(),
 });
 
+export const corroborationSchema = z.object({
+  outcome: z.enum(['CONFIRMED', 'DISPUTED', 'ADDITIONAL_INFO']),
+  note: z.string().trim().max(500, 'Keep notes to 500 characters or fewer').optional(),
+});
+
+export const trackingLookupSchema = z.object({
+  referenceCode: z
+    .string()
+    .trim()
+    .regex(/^MT[A-Za-z]{2}\d{3}$/, 'Reference codes look like MTAB123'),
+  trackingKey: z.string().trim().min(20, 'A valid tracking key is required').max(200),
+});
+
+export const trackingDecisionSchema = z
+  .object({
+    referenceCode: z.string().trim().regex(/^MT[A-Za-z]{2}\d{3}$/, 'Reference codes look like MTAB123'),
+    trackingKey: z.string().trim().min(20).max(200),
+    decision: z.enum(['ACCEPT', 'REJECT']),
+    reason: z.string().trim().max(2000).optional(),
+    feedback: z.string().trim().max(2000).optional(),
+    rating: z.union([z.number().min(1).max(5), z.string().transform((v) => parseInt(v, 10))]).optional(),
+  })
+  .refine((v) => v.decision === 'ACCEPT' || (v.reason || v.feedback || '').trim().length >= 5, {
+    message: 'Explain why the resolution was not satisfactory (at least 5 characters).',
+    path: ['reason'],
+  });
+
+export const priorityOverrideSchema = z.object({
+  priority: z.enum(['LOW', 'MEDIUM', 'HIGH', 'URGENT', 'CRITICAL']),
+  reason: z.string().trim().min(5, 'Explain the reason for the override').max(500),
+});
+
+export const mapQuerySchema = z.object({
+  category: z.string().trim().optional(),
+  status: z.string().trim().optional(),
+  ward: z.string().trim().optional(),
+  subCounty: z.string().trim().optional(),
+  county: z.string().trim().optional(),
+  days: z.union([z.number(), z.string()]).optional(),
+});
+
+export const leaderboardQuerySchema = z.object({
+  limit: z.union([z.number(), z.string()]).optional(),
+  period: z.enum(['all', '30d', '90d', '365d']).optional(),
+});
+
 export default {
   createReportSchema,
   updateReportSchema,
@@ -127,4 +176,10 @@ export default {
   rejectResolutionSchema,
   filterReportsQuerySchema,
   searchReportsQuerySchema,
+  corroborationSchema,
+  trackingLookupSchema,
+  trackingDecisionSchema,
+  priorityOverrideSchema,
+  mapQuerySchema,
+  leaderboardQuerySchema,
 };

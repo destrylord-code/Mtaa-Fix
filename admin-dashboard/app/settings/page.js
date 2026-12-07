@@ -1,32 +1,140 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import Link from "next/link";
+import { useEffect, useState } from "react";
 import { useAuth } from "../../lib/auth-context";
+import { apiFetch } from "../../lib/api";
 import { AdminShell } from "../components/AdminShell";
+
+/**
+ * Platform settings.
+ *
+ * Values are read from and written to GET/PUT /api/settings, which persists them
+ * in the `system_settings` table. There is no browser-storage fallback: if the
+ * API cannot be reached the page reports the failure rather than pretending the
+ * change was saved.
+ */
+
+const GROUPS = [
+  {
+    title: "Platform identity",
+    description: "How the platform identifies itself to residents and in notifications.",
+    keys: ["platform.name", "platform.supportEmail"],
+  },
+  {
+    title: "Reporting",
+    description: "Controls applied when a resident submits a report.",
+    keys: ["reporting.autoRouteEnabled", "reporting.allowGuestReports"],
+  },
+  {
+    title: "Community verification",
+    description: "How many independent neighbour confirmations are required.",
+    keys: ["community.verificationThreshold", "community.pointsEnabled"],
+  },
+  {
+    title: "Service levels & notifications",
+    description: "Fallback service target and transactional notifications.",
+    keys: ["sla.defaultHours", "notifications.emailEnabled"],
+  },
+];
+
+const LABELS = {
+  "platform.name": "Platform name",
+  "platform.supportEmail": "Support email",
+  "reporting.autoRouteEnabled": "Automatic routing",
+  "reporting.allowGuestReports": "Allow anonymous reports",
+  "community.verificationThreshold": "Confirmations required",
+  "community.pointsEnabled": "Award civic points",
+  "sla.defaultHours": "Default service target (hours)",
+  "notifications.emailEnabled": "Email notifications",
+};
+
+function Toggle({ id, checked, onChange, disabled }) {
+  return (
+    <button
+      type="button"
+      id={id}
+      role="switch"
+      aria-checked={checked}
+      aria-label={LABELS[id] || id}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`h-6 w-12 shrink-0 rounded-full transition disabled:opacity-50 ${checked ? "bg-[#187a58]" : "bg-[#cbd6c8]"}`}
+    >
+      <span
+        className={`block h-5 w-5 rounded-full bg-white transition-transform ${checked ? "translate-x-6" : "translate-x-1"}`}
+      />
+    </button>
+  );
+}
 
 export default function SettingsPage() {
   const { user, loading } = useAuth();
-  const [notifications, setNotifications] = useState(true);
-  const [emailAlerts, setEmailAlerts] = useState(true);
-  const [maintenanceMode, setMaintenanceMode] = useState(false);
+  const [settings, setSettings] = useState(null);
+  const [definitions, setDefinitions] = useState([]);
+  const [draft, setDraft] = useState({});
+  const [loadingSettings, setLoadingSettings] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState("");
+  const [savedMessage, setSavedMessage] = useState("");
 
   useEffect(() => {
-    if (saved) {
-      const timer = setTimeout(() => setSaved(false), 2000);
-      return () => clearTimeout(timer);
+    let cancelled = false;
+    async function load() {
+      setLoadingSettings(true);
+      setError("");
+      try {
+        const payload = await apiFetch("/api/settings");
+        if (cancelled) return;
+        setSettings(payload?.data?.settings || null);
+        setDefinitions(Array.isArray(payload?.data?.definitions) ? payload.data.definitions : []);
+        setDraft(payload?.data?.settings || {});
+      } catch (loadError) {
+        if (!cancelled) setError(loadError.message);
+      } finally {
+        if (!cancelled) setLoadingSettings(false);
+      }
     }
-  }, [saved]);
+    if (user) void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  const changedKeys = Object.keys(draft).filter(
+    (key) => settings && String(draft[key]) !== String(settings[key]),
+  );
+
+  async function handleSave(event) {
+    event.preventDefault();
+    if (!changedKeys.length) return;
+    setSaving(true);
+    setError("");
+    setSavedMessage("");
+    try {
+      const patch = changedKeys.reduce((acc, key) => {
+        acc[key] = draft[key];
+        return acc;
+      }, {});
+      const payload = await apiFetch("/api/settings", { method: "PUT", body: patch });
+      setSettings(payload?.data?.settings || draft);
+      setDraft(payload?.data?.settings || draft);
+      setSavedMessage(
+        payload?.data?.changed?.length
+          ? `Saved ${payload.data.changed.length} setting(s).`
+          : "No settings changed.",
+      );
+    } catch (saveError) {
+      setError(saveError.message);
+    } finally {
+      setSaving(false);
+    }
+  }
 
   if (loading) {
     return (
       <AdminShell pageTitle="Settings">
         <div className="mx-auto max-w-5xl p-5 md:p-8">
-          <div className="flex items-center gap-3 text-sm text-[#687468]">
-            Loading settings…
-          </div>
+          <div className="flex items-center gap-3 text-sm text-[#687468]">Loading settings…</div>
         </div>
       </AdminShell>
     );
@@ -44,29 +152,10 @@ export default function SettingsPage() {
     );
   }
 
-  async function handleSave(event) {
-    event.preventDefault();
-    setSaving(true);
-    try {
-      const settings = {
-        notifications,
-        emailAlerts,
-        maintenanceMode,
-      };
-      localStorage.setItem("mtaafix_admin_settings", JSON.stringify(settings));
-      setSaved(true);
-    } catch {
-      // Save failed silently; settings remain in memory for this session
-    } finally {
-      setSaving(false);
-    }
-  }
-
   return (
     <AdminShell pageTitle="Settings">
       <div className="mx-auto max-w-5xl p-5 md:p-8">
-        <div className="space-y-6">
-          {/* Administrator Profile - real data from auth context */}
+        <form onSubmit={handleSave} className="space-y-6">
           <section className="rounded-xl border border-[#dce2d8] bg-white p-6 shadow-sm">
             <h2 className="text-xl font-bold text-[#173c32]">Administrator Profile</h2>
             <p className="mt-1 text-sm text-[#687468]">
@@ -83,7 +172,7 @@ export default function SettingsPage() {
                   type="text"
                   defaultValue={user.name || "—"}
                   readOnly
-                  className="w-full rounded-lg border border-[#cbd6c8] px-4 py-3 text-sm bg-[#f5f8f5]"
+                  className="w-full rounded-lg border border-[#cbd6c8] bg-[#f5f8f5] px-4 py-3 text-sm"
                 />
               </div>
 
@@ -96,7 +185,7 @@ export default function SettingsPage() {
                   type="email"
                   defaultValue={user.email || "—"}
                   readOnly
-                  className="w-full rounded-lg border border-[#cbd6c8] px-4 py-3 text-sm bg-[#f5f8f5]"
+                  className="w-full rounded-lg border border-[#cbd6c8] bg-[#f5f8f5] px-4 py-3 text-sm"
                 />
               </div>
 
@@ -107,13 +196,9 @@ export default function SettingsPage() {
                 <input
                   id="settings-role"
                   type="text"
-                  defaultValue={
-                    user.role
-                      ? String(user.role).replace(/_/g, " ")
-                      : "—"
-                  }
+                  defaultValue={user.role ? String(user.role).replace(/_/g, " ") : "—"}
                   readOnly
-                  className="w-full rounded-lg border border-[#cbd6c8] px-4 py-3 text-sm bg-[#f5f8f5]"
+                  className="w-full rounded-lg border border-[#cbd6c8] bg-[#f5f8f5] px-4 py-3 text-sm"
                 />
               </div>
 
@@ -130,115 +215,88 @@ export default function SettingsPage() {
             </div>
           </section>
 
-          {/* Notifications - session-level preferences */}
-          <section className="rounded-xl border border-[#dce2d8] bg-white p-6 shadow-sm">
-            <h2 className="text-xl font-bold text-[#173c32]">Notifications</h2>
-            <p className="mt-1 text-sm text-[#687468]">
-              Control how the system sends notifications. These preferences are
-              stored for this session only.
-            </p>
-
-            <div className="mt-6 space-y-5">
-              <div className="flex items-center justify-between gap-4">
-                <div>
-                  <p className="font-medium">Dashboard Notifications</p>
-                  <p className="text-sm text-[#687468]">
-                    Receive notifications about new reports.
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  aria-label={
-                    notifications
-                      ? "Turn dashboard notifications off"
-                      : "Turn dashboard notifications on"
-                  }
-                  aria-pressed={notifications}
-                  onClick={() => setNotifications((value) => !value)}
-                  className={`h-6 w-12 rounded-full ${notifications ? "bg-[#187a58]" : "bg-[#cbd6c8]"}`}
-                >
-                  <span
-                    className={`block h-5 w-5 rounded-full bg-white transition-transform ${notifications ? "translate-x-6" : "translate-x-1"}`}
-                  />
-                </button>
-              </div>
-
-              <div className="flex items-center justify-between gap-4">
-                <div>
-                  <p className="font-medium">Email Alerts</p>
-                  <p className="text-sm text-[#687468]">
-                    Receive important system updates by email.
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  aria-label={
-                    emailAlerts ? "Turn email alerts off" : "Turn email alerts on"
-                  }
-                  aria-pressed={emailAlerts}
-                  onClick={() => setEmailAlerts((value) => !value)}
-                  className={`h-6 w-12 rounded-full ${emailAlerts ? "bg-[#187a58]" : "bg-[#cbd6c8]"}`}
-                >
-                  <span
-                    className={`block h-5 w-5 rounded-full bg-white transition-transform ${emailAlerts ? "translate-x-6" : "translate-x-1"}`}
-                  />
-                </button>
-              </div>
+          {error && (
+            <div className="rounded-xl border border-[#f1c9c2] bg-[#fff3f0] p-4 text-sm text-[#8b392f]" role="alert">
+              {error}
             </div>
-          </section>
+          )}
 
-          {/* System Settings */}
-          <section className="rounded-xl border border-[#dce2d8] bg-white p-6 shadow-sm">
-            <h2 className="text-xl font-bold text-[#173c32]">System Settings</h2>
-            <p className="mt-1 text-sm text-[#687468]">
-              Configure general system behavior. These preferences are stored
-              for this session only.
-            </p>
-
-            <div className="mt-6 flex items-center justify-between gap-4">
-              <div>
-                <p className="font-medium">Maintenance Mode</p>
-                <p className="text-sm text-[#687468]">
-                  Temporarily restrict access while maintenance is being performed.
-                </p>
-              </div>
-
-              <button
-                type="button"
-                aria-label={
-                  maintenanceMode
-                    ? "Turn maintenance mode off"
-                    : "Turn maintenance mode on"
-                }
-                aria-pressed={maintenanceMode}
-                onClick={() => setMaintenanceMode((value) => !value)}
-                className={`h-6 w-12 rounded-full ${maintenanceMode ? "bg-[#187a58]" : "bg-[#cbd6c8]"}`}
-              >
-                <span
-                  className={`block h-5 w-5 rounded-full bg-white transition-transform ${maintenanceMode ? "translate-x-6" : "translate-x-1"}`}
-                />
-              </button>
+          {loadingSettings && (
+            <div className="rounded-xl border border-[#dce2d8] bg-white p-6 text-sm text-[#687468]">
+              Loading platform settings…
             </div>
-          </section>
+          )}
 
-          <div className="flex justify-end">
+          {!loadingSettings &&
+            GROUPS.map((group) => {
+              const keys = group.keys.filter((key) => draft[key] !== undefined);
+              if (!keys.length) return null;
+              return (
+                <section key={group.title} className="rounded-xl border border-[#dce2d8] bg-white p-6 shadow-sm">
+                  <h2 className="text-xl font-bold text-[#173c32]">{group.title}</h2>
+                  <p className="mt-1 text-sm text-[#687468]">{group.description}</p>
+
+                  <div className="mt-6 space-y-5">
+                    {keys.map((key) => {
+                      const definition = definitions.find((item) => item.key === key) || {};
+                      const value = draft[key];
+                      const isBoolean = definition.type === "boolean";
+                      const inputId = `setting-${key}`;
+                      return (
+                        <div key={key} className="flex flex-wrap items-center justify-between gap-4">
+                          <div className="max-w-xl">
+                            <label htmlFor={inputId} className="font-medium">
+                              {LABELS[key] || key}
+                            </label>
+                            <p className="text-sm text-[#687468]">
+                              {definition.description || key}
+                              {definition.default !== undefined ? ` Default: ${String(definition.default)}.` : ""}
+                            </p>
+                          </div>
+
+                          {isBoolean ? (
+                            <Toggle
+                              id={key}
+                              checked={Boolean(value)}
+                              disabled={saving}
+                              onChange={(next) => setDraft((current) => ({ ...current, [key]: next }))}
+                            />
+                          ) : (
+                            <input
+                              id={inputId}
+                              type={definition.type === "integer" ? "number" : definition.type === "email" ? "email" : "text"}
+                              value={value ?? ""}
+                              min={definition.min}
+                              max={definition.max}
+                              disabled={saving}
+                              onChange={(event) =>
+                                setDraft((current) => ({
+                                  ...current,
+                                  [key]: definition.type === "integer" ? Number(event.target.value) : event.target.value,
+                                }))
+                              }
+                              className="w-full max-w-xs rounded-lg border border-[#cbd6c8] px-4 py-2 text-sm"
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })}
+
+          <div className="flex flex-wrap items-center justify-end gap-4">
+            {savedMessage && <span className="text-sm font-semibold text-[#187a58]">{savedMessage}</span>}
             <button
-              type="button"
-              onClick={handleSave}
-              disabled={saving}
+              type="submit"
+              disabled={saving || !changedKeys.length}
               className="rounded-lg bg-[#187a58] px-6 py-3 text-sm font-semibold text-white transition hover:bg-[#126448] disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {saving ? "Saving…" : "Save Settings"}
+              {saving ? "Saving…" : changedKeys.length ? `Save ${changedKeys.length} change(s)` : "Save Settings"}
             </button>
-            {saved && (
-              <span className="ml-4 text-sm text-[#187a58] font-semibold">
-                Settings saved for this session.
-              </span>
-            )}
           </div>
-        </div>
+        </form>
       </div>
     </AdminShell>
   );

@@ -4,6 +4,7 @@ import { getPrismaClient, checkIsPrisma } from './client.js';
 import { memoryStore } from './memoryStore.js';
 
 const REFERENCE_PREFIX = 'MT';
+const SORTABLE_FIELDS = ['createdAt', 'updatedAt', 'title', 'priority', 'status', 'priorityScore'];
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const DIGITS = '0123456789';
 
@@ -100,14 +101,27 @@ export const reportRepository = {
       resolutionStatus: data.resolutionStatus || null,
       citizenFeedback: data.citizenFeedback || null,
       rejectionReason: data.rejectionReason || null,
+      affectedScope: data.affectedScope || 'STREET',
+      trackingKeyHash: data.trackingKeyHash || null,
+      corroborationCount: 0,
+      disputeCount: 0,
+      priorityScore: data.priorityScore ?? null,
+      priorityFactors: data.priorityFactors ?? null,
+      priorityComputedAt: data.priorityComputedAt || null,
+      priorityOverride: Boolean(data.priorityOverride),
+      priorityOverrideReason: data.priorityOverrideReason || null,
+      priorityOverriddenById: data.priorityOverriddenById || null,
+      priorityOverriddenAt: data.priorityOverriddenAt || null,
       createdAt: new Date(),
       updatedAt: new Date(),
     };
 
     if (checkIsPrisma()) {
       try {
+        const createData = { ...newReport };
+        if (createData.priorityFactors == null) delete createData.priorityFactors;
         return await getPrismaClient().report.create({
-          data: newReport,
+          data: createData,
           include: {
             reporter: {
               select: { id: true, name: true, email: true, phone: true, role: true, ward: true },
@@ -167,6 +181,9 @@ export const reportRepository = {
     ward,
     county,
     subCounty,
+    affectedScope,
+    hasCoordinates,
+    minPriorityScore,
     search,
     startDate,
     endDate,
@@ -194,6 +211,15 @@ export const reportRepository = {
         if (wardId) where.wardId = wardId;
         if (countyId) where.countyId = countyId;
         if (subCountyId) where.subCountyId = subCountyId;
+        if (affectedScope) where.affectedScope = affectedScope;
+        if (hasCoordinates === true || hasCoordinates === 'true') {
+          where.latitude = { not: null };
+          where.longitude = { not: null };
+        }
+        if (minPriorityScore !== undefined && minPriorityScore !== null && minPriorityScore !== '') {
+          const threshold = Number(minPriorityScore);
+          if (Number.isFinite(threshold)) where.priorityScore = { gte: threshold };
+        }
         if (ward) where.ward = { equals: ward, mode: 'insensitive' };
         if (county) where.county = { equals: county, mode: 'insensitive' };
         if (subCounty) where.subCounty = { equals: subCounty, mode: 'insensitive' };
@@ -218,7 +244,7 @@ export const reportRepository = {
             where,
             skip,
             take: limitNum,
-            orderBy: { [['createdAt','updatedAt','title','priority','status'].includes(sortBy) ? sortBy : 'createdAt']: sortOrder.toLowerCase() === 'asc' ? 'asc' : 'desc' },
+            orderBy: { [SORTABLE_FIELDS.includes(sortBy) ? sortBy : 'createdAt']: sortOrder.toLowerCase() === 'asc' ? 'asc' : 'desc' },
             include: {
               reporter: {
                 select: { id: true, name: true, email: true, phone: true, role: true, ward: true },
@@ -259,6 +285,19 @@ export const reportRepository = {
     if (priority) {
       const p = priority.toUpperCase();
       results = results.filter((r) => r.priority === p);
+    }
+    if (affectedScope) {
+      const scope = String(affectedScope).toUpperCase();
+      results = results.filter((r) => r.affectedScope === scope);
+    }
+    if (hasCoordinates === true || hasCoordinates === 'true') {
+      results = results.filter((r) => r.latitude != null && r.longitude != null);
+    }
+    if (minPriorityScore !== undefined && minPriorityScore !== null && minPriorityScore !== '') {
+      const threshold = Number(minPriorityScore);
+      if (Number.isFinite(threshold)) {
+        results = results.filter((r) => typeof r.priorityScore === 'number' && r.priorityScore >= threshold);
+      }
     }
     if (category) {
       results = results.filter((r) => r.category.toLowerCase() === category.toLowerCase());
@@ -313,12 +352,15 @@ export const reportRepository = {
     }
 
     results.sort((a, b) => {
-      const sortKey = ['createdAt','updatedAt','title','priority','status'].includes(sortBy) ? sortBy : 'createdAt';
+      const sortKey = SORTABLE_FIELDS.includes(sortBy) ? sortBy : 'createdAt';
       const valA = a[sortKey] ?? a.createdAt;
       const valB = b[sortKey] ?? b.createdAt;
       const orderMultiplier = sortOrder.toLowerCase() === 'asc' ? 1 : -1;
       if (valA instanceof Date && valB instanceof Date) {
         return (valA.getTime() - valB.getTime()) * orderMultiplier;
+      }
+      if (typeof valA === 'number' && typeof valB === 'number') {
+        return (valA - valB) * orderMultiplier;
       }
       return String(valA).localeCompare(String(valB)) * orderMultiplier;
     });
@@ -333,6 +375,31 @@ export const reportRepository = {
       totalPages: Math.ceil(total / limitNum),
       reports: paginated,
     };
+  },
+
+  async findReportByReferenceCode(referenceCode) {
+    if (!referenceCode) return null;
+    const code = String(referenceCode).trim().toUpperCase();
+    if (checkIsPrisma()) {
+      return getPrismaClient().report.findUnique({ where: { referenceCode: code } });
+    }
+    return (
+      [...memoryStore.reports.values()].find((r) => r.referenceCode === code) || null
+    );
+  },
+
+  /**
+   * Anonymous reporters receive a high-entropy tracking key; only its HMAC
+   * digest is stored, so a database read cannot be replayed as a lookup token.
+   */
+  async findReportByTrackingKeyHash(trackingKeyHash) {
+    if (!trackingKeyHash) return null;
+    if (checkIsPrisma()) {
+      return getPrismaClient().report.findFirst({ where: { trackingKeyHash } });
+    }
+    return (
+      [...memoryStore.reports.values()].find((r) => r.trackingKeyHash === trackingKeyHash) || null
+    );
   },
 
   async transitionReport(id, expectedStatus, updateData) {

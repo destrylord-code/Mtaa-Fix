@@ -21,18 +21,33 @@ const auditLogRepository = {
     memoryStore.auditLogs.set(log.id, log);
     return { ...log };
   },
-  async findAuditLogs({ entityType, entityId, actorId } = {}) {
+  async findAuditLogs({ entityType, entityId, actorId, action, since, limit } = {}) {
+    const take = limit ? Math.min(1000, Math.max(1, Number(limit))) : undefined;
+    const sinceDate = since ? new Date(since) : null;
     if (checkIsPrisma()) {
       try {
         return await getPrismaClient().auditLog.findMany({
-          where: { ...(entityType && { entityType }), ...(entityId && { entityId }), ...(actorId && { actorId }) },
+          where: {
+            ...(entityType && { entityType }),
+            ...(entityId && { entityId }),
+            ...(actorId && { actorId }),
+            ...(action && { action }),
+            ...(sinceDate && { createdAt: { gte: sinceDate } }),
+          },
           orderBy: { createdAt: 'desc' },
+          ...(take && { take }),
         });
       } catch (error) { throw error; }
     }
     return [...memoryStore.auditLogs.values()]
-      .filter((log) => (!entityType || log.entityType === entityType) && (!entityId || log.entityId === entityId) && (!actorId || log.actorId === actorId))
-      .sort((a, b) => b.createdAt - a.createdAt);
+      .filter((log) =>
+        (!entityType || log.entityType === entityType) &&
+        (!entityId || log.entityId === entityId) &&
+        (!actorId || log.actorId === actorId) &&
+        (!action || log.action === action) &&
+        (!sinceDate || new Date(log.createdAt) >= sinceDate))
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, take || undefined);
   },
   async findAuditLogById(id) {
     if (checkIsPrisma()) {

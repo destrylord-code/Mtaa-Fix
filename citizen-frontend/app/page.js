@@ -103,8 +103,9 @@ export default function HomePage() {
               How It Works
             </a>
             <a href="#features" className="hover:text-[#187a58]">Features</a>
+            <Link href="/map" className="hover:text-[#187a58]">Community map</Link>
+            <Link href="/track" className="hover:text-[#187a58]">Track report</Link>
             <a href="#about" className="hover:text-[#187a58]">About Us</a>
-            <a href="#contact" className="hover:text-[#187a58]">Contact</a>
           </div>
           <div className="order-2 flex items-center gap-2 md:order-3">
             <Link
@@ -142,6 +143,12 @@ export default function HomePage() {
               >
                 Report an Issue
                 <ArrowRight className="ml-2 w-4 h-4" aria-hidden="true" />
+              </Link>
+              <Link
+                href="/map"
+                className="inline-flex min-h-12 items-center justify-center rounded-xl border border-[#cbd6cf] bg-white px-6 py-3 text-sm font-semibold text-[#187a58] hover:bg-[#edf7f0]"
+              >
+                Explore the community map
               </Link>
               <Link
                 href="/create-account"
@@ -283,6 +290,7 @@ export default function HomePage() {
             <h2 className="text-sm font-semibold">Account &amp; contact</h2>
             <div className="mt-4 flex flex-col gap-3 text-sm text-[#66776f]">
               <Link href="/sign-in" className="hover:text-[#187a58]">Sign In</Link>
+              <Link href="/track" className="hover:text-[#187a58]">Track a report</Link>
               <Link href="/create-account" className="hover:text-[#187a58]">Create Account</Link>
               {supportEmail ? (
                 <a href={`mailto:${supportEmail}`} className="break-all hover:text-[#187a58]">{supportEmail}</a>

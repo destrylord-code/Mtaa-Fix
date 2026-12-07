@@ -23,8 +23,13 @@ export const createSubcategorySchema = z.object({
   name: z.string().trim().min(2, 'Subcategory name must be at least 2 characters').max(100),
   code: z.string().trim().max(50).optional(),
   description: z.string().trim().max(500).optional(),
-  defaultPriority: z.enum(['LOW', 'MEDIUM', 'HIGH', 'URGENT']).optional().default('MEDIUM'),
+  defaultPriority: z.enum(['LOW', 'MEDIUM', 'HIGH', 'URGENT', 'CRITICAL']).optional().default('MEDIUM'),
   slaHours: z.union([z.number().min(1), z.string().transform((v) => parseInt(v, 10))]).optional().default(48),
+  /**
+   * 1–5 risk level used by the priority engine. Kept on the taxonomy so the
+   * score is explainable rather than hardcoded per report.
+   */
+  severity: z.union([z.number().int().min(1).max(5), z.string().transform((v) => parseInt(v, 10)).pipe(z.number().int().min(1).max(5))]).optional().default(3),
   isActive: z.boolean().optional().default(true),
 });
 
@@ -33,8 +38,9 @@ export const updateSubcategorySchema = z.object({
   name: z.string().trim().min(2).max(100).optional(),
   code: z.string().trim().max(50).optional(),
   description: z.string().trim().max(500).optional(),
-  defaultPriority: z.enum(['LOW', 'MEDIUM', 'HIGH', 'URGENT']).optional(),
+  defaultPriority: z.enum(['LOW', 'MEDIUM', 'HIGH', 'URGENT', 'CRITICAL']).optional(),
   slaHours: z.union([z.number().min(1), z.string().transform((v) => parseInt(v, 10))]).optional(),
+  severity: z.union([z.number().int().min(1).max(5), z.string().transform((v) => parseInt(v, 10)).pipe(z.number().int().min(1).max(5))]).optional(),
   isActive: z.boolean().optional(),
 });
 

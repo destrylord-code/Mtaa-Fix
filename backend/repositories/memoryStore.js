@@ -24,6 +24,9 @@ export const memoryStore = {
   resolutionSubmissions: new Map(),
   citizenVerifications: new Map(),
   reportFollowUps: new Map(),
+  reportVerifications: new Map(),
+  contributionEvents: new Map(),
+  systemSettings: new Map(),
 };
 
 export default memoryStore;

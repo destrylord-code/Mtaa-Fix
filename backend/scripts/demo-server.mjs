@@ -43,6 +43,7 @@ const bcrypt = (await import('bcryptjs')).default;
 const { default: db } = await import('../config/db.js');
 const { memoryStore } = await import('../repositories/memoryStore.js');
 const { default: locationRepository } = await import('../repositories/locationRepository.js');
+const { computePriority } = await import('../services/priorityEngine.js');
 
 const PASSWORD = 'TestPassword123!';
 const hash = await bcrypt.hash(PASSWORD, 10);
@@ -71,11 +72,32 @@ const CATEGORIES = [
   { code: 'FACILITIES', name: 'Public Facilities, Markets & Parks', departmentCode: null, subs: ['Damaged public facility', 'Market sanitation', 'Park maintenance', 'Broken public bench'] },
   { code: 'SAFETY', name: 'Public Safety & Hazards', departmentCode: 'DISASTER', subs: ['Fire outbreak', 'Building collapse risk', 'Fallen tree', 'Open manhole', 'Flooding emergency'] },
 ];
+/** Risk levels keep the demo's explainable priorities defensible. */
+const SEVERITY = {
+  'Fire outbreak': 5, 'Building collapse risk': 5, 'Open manhole': 5,
+  'Burst water pipe': 5, 'Active flooding': 5, 'Flash flooding': 5, 'Exposed wiring': 5,
+  'Contaminated water': 4, 'Open sewage': 4, 'Blocked sewer': 4, 'Collapsed drain': 4,
+  'Blocked road': 4, 'Dangerous junction': 4, 'Illegal dumping': 3, 'Fallen tree': 3,
+  'Blocked roadside drain': 3, 'Uncollected garbage': 3, 'Overflowing bins': 3,
+  'Street light not working': 3, 'Flickering street light': 3, 'Pothole': 3,
+  'Multiple potholes': 4, 'Damaged road surface': 3, 'Missing road sign': 3,
+  'Broken public bench': 2, 'Park maintenance': 2, 'Market sanitation': 3,
+};
+const subByName = {};
 const catByCode = {};
 for (const c of CATEGORIES) {
   const cat = await db.createCategory({ name: c.name, code: c.code, departmentId: c.departmentCode ? deptByCode[c.departmentCode].id : null });
   catByCode[c.code] = cat;
-  for (const s of c.subs) await db.createSubcategory({ categoryId: cat.id, name: s });
+  for (const s of c.subs) {
+    const sub = await db.createSubcategory({
+      categoryId: cat.id,
+      name: s,
+      severity: SEVERITY[s] || 3,
+      slaHours: 36,
+      defaultPriority: 'MEDIUM',
+    });
+    subByName[s] = sub;
+  }
 }
 
 // ---- Geography (auto-seeded in memory on import) ----
@@ -144,9 +166,11 @@ const REPORTS = [
 const createdReports = [];
 for (const r of REPORTS) {
   const cat = catByCode[r.cat];
+  const sub = subByName[r.sub] || null;
   const report = await db.createReport({
     title: r.title, description: r.desc, category: cat.name, subCategory: r.sub,
-    categoryId: cat.id, priority: r.priority, status: r.status,
+    categoryId: cat.id, subcategoryId: sub?.id || null,
+    priority: r.priority, status: r.status,
     location: `${r.w.name}, ${r.sc.name}, Kisii`, county: 'Kisii', subCounty: r.sc.name, ward: r.w.name,
     countyId: kisii.id, subCountyId: r.sc.id, wardId: r.w.id,
     departmentId: r.dept ? deptByCode[r.dept].id : null,
@@ -163,8 +187,73 @@ for (const r of REPORTS) {
     stored.resolutionStatus = 'ACCEPTED';
     stored.citizenFeedback = 'Thank you for the quick response.';
   }
-  createdReports.push({ ...r, id: report.id, referenceCode: report.referenceCode });
+  // Explainable priority: score the report with the same engine production
+  // uses, so the demo's numbers and factor breakdown are internally consistent.
+  const scoring = computePriority({
+    severity: sub?.severity || 3,
+    affectedScope: r.scope || 'STREET',
+    createdAt: stored.createdAt,
+    status: stored.status,
+    resolvedAt: stored.resolvedAt || null,
+    slaHours: sub?.slaHours || 36,
+    defaultPriority: 'MEDIUM',
+  });
+  stored.priority = scoring.priority;
+  stored.priorityScore = scoring.score;
+  stored.priorityFactors = scoring.factors;
+  stored.priorityComputedAt = new Date();
+  memoryStore.reports.set(report.id, stored);
+  createdReports.push({ ...r, id: report.id, referenceCode: report.referenceCode, priority: scoring.priority });
 }
+
+// ---- Community corroborations + civic ledger ----
+const reportsByTitle = Object.fromEntries(createdReports.map((r) => [r.title, r]));
+const CORROBORATIONS = [
+  { title: 'Burst water pipe along Bobasi–Bassi road', userId: bob.id, outcome: 'CONFIRMED', note: 'Water is still gushing near the junction.' },
+  { title: 'Blocked drainage causing flooding at Bassi junction', userId: bob.id, outcome: 'CONFIRMED', note: 'The junction floods every evening.' },
+  { title: 'Open manhole near Bassi primary school', userId: bob.id, outcome: 'CONFIRMED', note: 'Children walk past it every morning.' },
+  { title: 'Illegal dumping near Bassi riverbank', userId: bob.id, outcome: 'CONFIRMED' },
+  { title: 'Uncollected garbage at Kiamokama shopping centre', userId: alice.id, outcome: 'CONFIRMED', note: 'The smell is now reaching the stalls.' },
+  { title: 'Sewer overflow behind Kiamokama market', userId: alice.id, outcome: 'CONFIRMED' },
+  { title: 'Flickering street light near Bassi stage', userId: bob.id, outcome: 'DISPUTED', note: 'It was repaired yesterday.' },
+];
+for (const entry of CORROBORATIONS) {
+  const target = reportsByTitle[entry.title];
+  if (!target) continue;
+  await db.createReportVerification({
+    reportId: target.id,
+    userId: entry.userId,
+    outcome: entry.outcome,
+    note: entry.note || null,
+  });
+  await db.syncCorroborationCounts(target.id);
+  if (entry.outcome === 'CONFIRMED') {
+    await db.createContributionEvent({
+      userId: entry.userId,
+      reportId: target.id,
+      type: 'CORROBORATION_UPHELD',
+      points: 3,
+      weight: 1,
+      note: 'Community confirmation of a report',
+    });
+  }
+}
+const citizenReports = createdReports.filter((r) => r.reporter?.id);
+for (const entry of citizenReports) {
+  await db.createContributionEvent({
+    userId: entry.reporter.id,
+    reportId: entry.id,
+    type: 'REPORT_SUBMITTED',
+    points: 10,
+    weight: 1,
+    note: `Submitted ${entry.referenceCode}`,
+  });
+}
+
+// Recompute once so seeded scores already include corroboration counts; the
+// administrative recalculation job is then idempotent on a fresh demo.
+const { refreshReportPriority } = await import('../services/priorityService.js');
+for (const entry of createdReports) await refreshReportPriority(entry.id);
 
 // ---- Assignments + escalations ----
 for (const r of createdReports) {

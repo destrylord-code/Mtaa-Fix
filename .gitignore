@@ -13,3 +13,7 @@ old-admin-backup.js
 
 # Arena local verification artifacts
 .arena/
+
+# Python bytecode from documentation builders
+__pycache__/
+*.pyc

@@ -7,9 +7,12 @@ const API_URL = (
   process.env.NEXT_PUBLIC_API_URL || ""
 ).replace(/\/+$/, "");
 
-const CITIZEN_APP_URL =
-  process.env.NEXT_PUBLIC_CITIZEN_APP_URL ||
-  (process.env.NODE_ENV === "production" ? "" : "http://localhost:3002");
+/**
+ * The citizen portal is a separate origin. It must be configured explicitly:
+ * silently defaulting to a localhost port sent production users to a URL that
+ * only exists on a developer machine.
+ */
+const CITIZEN_APP_URL = process.env.NEXT_PUBLIC_CITIZEN_APP_URL || "";
 
 export default function GovernmentAuthCallbackPage() {
   const router = useRouter();
@@ -113,11 +116,17 @@ export default function GovernmentAuthCallbackPage() {
         {error ? (
           <>
             <p role="alert" className="mt-3 text-sm leading-6 text-[#8b392f]">{error}</p>
+            <a href="/login" className="mt-6 inline-flex rounded-lg bg-[#187a58] px-5 py-3 text-sm font-semibold text-white">
+              Try signing in again
+            </a>
             {CITIZEN_APP_URL ? (
-              <a href={`${CITIZEN_APP_URL.replace(/\/+$/, "")}/sign-in`} className="mt-6 inline-flex rounded-lg bg-[#187a58] px-5 py-3 text-sm font-semibold text-white">Return to MtaaFix</a>
-            ) : (
-              <p className="mt-4 text-xs text-[#687468]">Set NEXT_PUBLIC_CITIZEN_APP_URL to show the portal sign-in link.</p>
-            )}
+              <a
+                href={`${CITIZEN_APP_URL.replace(/\/+$/, "")}/sign-in`}
+                className="mt-3 block text-xs font-semibold text-[#187a58] hover:underline"
+              >
+                Return to the citizen portal
+              </a>
+            ) : null}
           </>
         ) : (
           <p className="mt-3 text-sm text-[#687468]">Connecting your account to the government workspace…</p>

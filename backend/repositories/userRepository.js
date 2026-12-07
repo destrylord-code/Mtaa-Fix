@@ -69,6 +69,19 @@ export const userRepository = {
     return user ? { ...user } : null;
   },
 
+  async findUserByPseudonym(pseudonym) {
+    if (!pseudonym) return null;
+    const normalized = String(pseudonym).trim();
+
+    if (checkIsPrisma()) {
+      return getPrismaClient().user.findUnique({ where: { pseudonym: normalized } });
+    }
+    for (const user of memoryStore.users.values()) {
+      if (user.pseudonym === normalized) return { ...user };
+    }
+    return null;
+  },
+
   async createUser(data) {
     const userId = uuidv4();
     const newUser = {
@@ -91,6 +104,8 @@ export const userRepository = {
       subCountyId: data.subCountyId || null,
       wardId: data.wardId || null,
       avatarUrl: data.avatarUrl || null,
+      pseudonym: data.pseudonym || null,
+      erasedAt: data.erasedAt || null,
       createdAt: new Date(),
       updatedAt: new Date(),
     };
@@ -116,6 +131,8 @@ export const userRepository = {
             subCountyId: newUser.subCountyId,
             wardId: newUser.wardId,
             avatarUrl: newUser.avatarUrl,
+            pseudonym: newUser.pseudonym,
+            erasedAt: newUser.erasedAt,
           },
         });
       } catch (err) {
@@ -166,6 +183,7 @@ export const userRepository = {
               OR: [
                 { name: { contains: search, mode: 'insensitive' } },
                 { email: { contains: search, mode: 'insensitive' } },
+                { pseudonym: { contains: search, mode: 'insensitive' } },
               ],
             }),
           },
@@ -186,7 +204,10 @@ export const userRepository = {
     if (search) {
       const q = search.toLowerCase().trim();
       users = users.filter(
-        (u) => u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q),
+        (u) =>
+          u.name.toLowerCase().includes(q) ||
+          u.email.toLowerCase().includes(q) ||
+          (u.pseudonym ? u.pseudonym.toLowerCase().includes(q) : false),
       );
     }
     return users.sort((a, b) => a.name.localeCompare(b.name));

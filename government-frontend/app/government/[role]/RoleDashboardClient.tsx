@@ -7,6 +7,7 @@ import { apiFetch } from "../../../lib/api";
 import { isValidRole, getRoleConfig } from "../../../lib/roles-config";
 import { GovernmentShell } from "../../../components/GovernmentShell";
 import { StatCard, EmptyState, LoadingState, ErrorState } from "../../../components";
+import ServiceLevelPanel from "../../../components/ServiceLevelPanel";
 import StatusBadge from "../../../components/StatusBadge";
 import GovernmentMapLoader from "../../../components/GovernmentMapLoader";
 import ReportsTable from "../../../components/ReportsTable";
@@ -1186,6 +1187,8 @@ export default function RoleDashboardClient() {
           />
         ))}
       </div>
+
+      <ServiceLevelPanel />
         </>
       )}
 

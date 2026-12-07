@@ -6,7 +6,7 @@
 
 <p align="center">Community Reporting &amp; Accountability System for Kisii County, Kenya</p>
 
-[![Node.js](https://img.shields.io/badge/Node.js-18.x-blue?logo=node.js)](https://nodejs.org/)
+[![Node.js](https://img.shields.io/badge/Node.js-22.x-blue?logo=node.js)](https://nodejs.org/)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black?logo=next.js)](https://nextjs.org/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-14.x-blue?logo=postgresql)](https://www.postgresql.org/)
 [![Prisma](https://img.shields.io/badge/Prisma-ORM-2D3748?logo=prisma)](https://www.prisma.io/)
@@ -36,8 +36,14 @@ Mtaa Fix digitizes the end-to-end community reporting lifecycle. A citizen submi
 ### Verified capabilities (implemented in code)
 
 - **Multi-role authentication** — JWT access/refresh token rotation with bcrypt password hashing; 15 roles enforced server-side
-- **Citizen reporting** — Submit reports with category, priority, location, GPS coordinates, and media uploads; anonymous guest reporting supported
-- **Report lifecycle** — 20 statuses with validated transitions (SUBMITTED → UNDER_REVIEW → ASSIGNED → IN_PROGRESS → RESOLVED → CITIZEN VERIFICATION → CLOSED)
+- **Citizen reporting** — Submit reports with category, location, GPS coordinates, and media uploads; anonymous guest reporting issues a one-time tracking key so guests can follow the report to closure
+- **Report lifecycle** — 19 statuses with validated transitions (SUBMITTED → UNDER_REVIEW → ASSIGNED → IN_PROGRESS → RESOLVED → CITIZEN VERIFICATION → CLOSED)
+- **Community corroboration** — Residents confirm, dispute or annotate a report once; counts drive a configurable confirmation threshold and feed prioritisation
+- **Explainable priority** — A deterministic engine scores severity, affected scope, corroboration, age and SLA pressure; factors are stored and officers may override with a reason
+- **Civic contribution** — Ledger-backed points, five levels, five badges and a pseudonymous leaderboard
+- **Service-level reporting** — Compliance, breaches, at-risk cases and per-department performance
+- **Persisted settings** — Eight validated platform settings administered from the dashboard
+- **Public map** — Privacy-preserving public map feed with rounded coordinates and filters
 - **Assignments & routing** — Reports assigned to officers with reason tracking; routing rules route by category and location
 - **Field operations** — Inspections, work updates, evidence uploads, resolution submissions
 - **Citizen verification** — Citizens confirm, reject, or flag partial resolutions; rejection reopens the report
@@ -54,7 +60,7 @@ Mtaa Fix digitizes the end-to-end community reporting lifecycle. A citizen submi
 |-------|-----------|---------|
 | **Backend** | Node.js, Express 5 | REST API, business logic, auth |
 | **Frontend** | Next.js 16 (React 19), Tailwind CSS | Citizen portal, government dashboard, admin dashboard |
-| **Database** | PostgreSQL 18, Prisma ORM | Data persistence, 32 models |
+| **Database** | PostgreSQL 14+, Prisma ORM | Data persistence, 35 models and 13 enums |
 | **Authentication** | JWT (access + refresh), bcrypt | Stateless sessions with rotation |
 | **Validation** | Zod v4 | Request schema validation |
 | **Security** | Helmet, CORS, express-rate-limit | Headers, origin control, rate limiting |
@@ -93,8 +99,8 @@ graph TB
         R6[Uploads: evidence & media]
     end
 
-    subgraph DB["PostgreSQL 18 (Prisma ORM)"]
-        D1[32 models: User, Report, Assignment, Inspection, ...]
+    subgraph DB["PostgreSQL 14+ (Prisma ORM)"]
+        D1[35 models: User, Report, Assignment, Inspection, ...]
         D2[Refresh tokens, verification, password reset]
         D3[Audit logs, SLA policies, routing rules]
     end
@@ -335,7 +341,8 @@ Backend integration tests use native Node.js `http` against a running server.
 
 ```bash
 cd backend
-npm test               # All suites: auth, reports, categories, locations, departments, officers, operations, escalation
+npm test               # All suites: auth, reports, categories, locations, departments, officers, operations, escalation/dashboard/audit, community
+npm run db:check       # Apply all migrations to PostgreSQL and verify schema, enums and data operations
 npm run test:auth      # Authentication flows
 npm run test:reports   # Report CRUD, status transitions, jurisdiction
 npm run test:categories # Category & subcategory management

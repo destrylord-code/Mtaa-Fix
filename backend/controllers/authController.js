@@ -1,6 +1,8 @@
 import bcrypt from 'bcryptjs';
 import { createHash, randomBytes } from 'node:crypto';
 import db from '../config/db.js';
+import { recordAuthEvent } from '../services/authEvents.js';
+import { ensurePseudonym } from '../services/pseudonym.js';
 import {
   generateAccessToken,
   generateRefreshToken,
@@ -68,6 +70,9 @@ export const register = async (req, res, next) => {
       ward,
       address,
     });
+
+    await ensurePseudonym(newUser);
+    await recordAuthEvent({ action: 'AUTH_REGISTERED', userId: newUser.id, req, metadata: { role: newUser.role } });
 
     const verificationCode = generateOtpCode();
     const verificationToken = generateSecureToken();
@@ -190,12 +195,14 @@ export const login = async (req, res, next) => {
     }
     const user = await db.findUserByIdentifier(loginTarget);
     if (!user) {
+      await recordAuthEvent({ action: 'AUTH_LOGIN_FAILED', identifier: loginTarget, req, success: false, metadata: { reason: 'unknown-identifier' } });
       return res.status(401).json({
         status: 'error',
         message: 'Invalid email/phone or password.',
       });
     }
     if (!user.isActive) {
+      await recordAuthEvent({ action: 'AUTH_LOGIN_BLOCKED', userId: user.id, req, success: false, metadata: { reason: 'inactive-account' } });
       return res.status(403).json({
         status: 'error',
         message: 'Account is deactivated. Please contact support.',
@@ -203,6 +210,7 @@ export const login = async (req, res, next) => {
     }
     const isPasswordValid = await bcrypt.compare(password, user.password);
     if (!isPasswordValid) {
+      await recordAuthEvent({ action: 'AUTH_LOGIN_FAILED', userId: user.id, req, success: false, metadata: { reason: 'bad-password' } });
       return res.status(401).json({
         status: 'error',
         message: 'Invalid email/phone or password.',
@@ -226,6 +234,7 @@ export const login = async (req, res, next) => {
       expiresAt: refreshExpiryDate,
     });
     res.cookie('refreshToken', refreshToken, cookieOptions);
+    await recordAuthEvent({ action: 'AUTH_LOGIN_SUCCEEDED', userId: user.id, req, metadata: { role: user.role } });
 
     return res.status(200).json({
       status: 'success',
@@ -247,6 +256,7 @@ export const logout = async (req, res, next) => {
     if (tokenToRevoke) {
       await db.revokeRefreshToken(tokenToRevoke);
     }
+    await recordAuthEvent({ action: 'AUTH_LOGOUT', userId: req.user?.id || null, req });
     res.clearCookie('refreshToken', cookieOptions);
 
     return res.status(200).json({
@@ -318,6 +328,7 @@ export const refreshToken = async (req, res, next) => {
     const currentRefreshToken = req.cookies?.refreshToken || req.body?.refreshToken;
 
     if (!currentRefreshToken) {
+      await recordAuthEvent({ action: 'AUTH_REFRESH_FAILED', req, success: false, metadata: { reason: 'missing-token' } });
       return res.status(401).json({
         status: 'error',
         message: 'Refresh token is required.',
@@ -370,6 +381,7 @@ export const refreshToken = async (req, res, next) => {
     });
 
     res.cookie('refreshToken', rotatedRefreshToken, cookieOptions);
+    await recordAuthEvent({ action: 'AUTH_TOKEN_REFRESHED', userId: user.id, req });
 
     return res.status(200).json({
       status: 'success',
@@ -531,8 +543,16 @@ export const updateProfile = async (req, res, next) => {
       });
     }
 
-    const { name, email, phone, avatarUrl } = req.body;
+    const { name, email, phone, avatarUrl, pseudonym } = req.body;
     const updatePayload = {};
+    if (pseudonym !== undefined) {
+      const requested = pseudonym.trim();
+      const existing = await db.findUserByPseudonym(requested);
+      if (existing && existing.id !== req.user.id) {
+        return res.status(409).json({ status: 'error', message: 'That pseudonym is already taken.' });
+      }
+      updatePayload.pseudonym = requested;
+    }
     if (email && email.toLowerCase() !== req.user.email.toLowerCase()) {
       const existing = await db.findUserByEmail(email);
       if (existing && existing.id !== req.user.id) return res.status(409).json({ status: 'error', message: 'Email address is already in use.' });

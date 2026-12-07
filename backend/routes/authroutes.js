@@ -36,12 +36,10 @@ const router = express.Router();
 
 const postWithFallback = (path, ...handlers) => {
   router.post(path, ...handlers);
-  router.post(`/api/auth${path}`, ...handlers);
 };
 
 const getWithFallback = (path, ...handlers) => {
   router.get(path, ...handlers);
-  router.get(`/api/auth${path}`, ...handlers);
 };
 
 postWithFallback('/register', authLimiter, validate(registerSchema), register);
@@ -72,6 +70,5 @@ postWithFallback(
 
 getWithFallback('/me', authenticate, getCurrentUser);
 router.patch('/me', authenticate, validate(updateProfileSchema), updateProfile);
-router.patch(`/api/auth/me`, authenticate, validate(updateProfileSchema), updateProfile);
 
 export default router;

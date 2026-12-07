@@ -20,6 +20,9 @@ import citizenVerificationRepository from '../repositories/citizenVerificationRe
 import notificationRepository from '../repositories/notificationRepository.js';
 import escalationRepository from '../repositories/escalationRepository.js';
 import auditLogRepository from '../repositories/auditLogRepository.js';
+import verificationRepository from '../repositories/verificationRepository.js';
+import contributionRepository from '../repositories/contributionRepository.js';
+import settingsRepository from '../repositories/settingsRepository.js';
 
 export const db = {
   ...attachmentRepository,
@@ -52,6 +55,9 @@ export const db = {
   ...resolutionRepository,
   ...reportFollowUpRepository,
   ...citizenVerificationRepository,
+  ...verificationRepository,
+  ...contributionRepository,
+  ...settingsRepository,
 };
 
 export default db;

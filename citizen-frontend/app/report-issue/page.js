@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Copy, KeyRound } from "lucide-react";
 
 const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_URL || ""
@@ -20,6 +20,8 @@ export default function GuestReportPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [reportId, setReportId] = useState("");
+  const [tracking, setTracking] = useState(null);
+  const [copied, setCopied] = useState(false);
   const [categories, setCategories] = useState([]);
   const [categoriesLoading, setCategoriesLoading] = useState(true);
 
@@ -52,6 +54,8 @@ export default function GuestReportPage() {
     setSubmitting(true);
     setError("");
     setReportId("");
+    setTracking(null);
+    setCopied(false);
 
     try {
       if (!form.category) {
@@ -81,6 +85,13 @@ export default function GuestReportPage() {
       }
 
       setReportId(submittedRef);
+      const issued = result?.data?.tracking || null;
+      setTracking(issued);
+      // Remember the key for this browser tab so the tracking page can offer
+      // one-click lookup. It is never written to the URL or to the server.
+      if (issued?.trackingKey && typeof window !== "undefined") {
+        window.sessionStorage.setItem(`mtaa_tracking_${submittedRef}`, issued.trackingKey);
+      }
       setForm(initialForm);
     } catch (submitError) {
       setError(submitError.message || "Unable to submit your report. Please try again.");
@@ -121,11 +132,51 @@ export default function GuestReportPage() {
               <p className="mt-1">
                 Reference number: <span className="font-mono">{reportId}</span>
               </p>
-              <p className="mt-1">
-                Keep this reference for your records. Because the report is
-                anonymous, you cannot receive individual updates or track it
-                from an account.
-              </p>
+              {tracking?.trackingKey ? (
+                <>
+                  <p className="mt-3 text-xs font-semibold uppercase tracking-wide text-[#24583d]">
+                    Tracking key (shown once)
+                  </p>
+                  <p className="mt-1 break-all rounded-lg bg-white/70 px-3 py-2 font-mono text-xs">
+                    {tracking.trackingKey}
+                  </p>
+                  <p className="mt-2 text-xs">
+                    Save this key. You need it, together with the reference
+                    number, to follow the report and to accept or reject the
+                    repair. It cannot be recovered if lost.
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(tracking.trackingKey);
+                          setCopied(true);
+                        } catch {
+                          setCopied(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-2 rounded-lg border border-[#187a58] px-3 py-2 text-xs font-semibold text-[#126448] hover:bg-white"
+                    >
+                      <Copy className="h-4 w-4" aria-hidden="true" />
+                      {copied ? "Copied" : "Copy tracking key"}
+                    </button>
+                    <Link
+                      href={`/track?code=${encodeURIComponent(reportId)}`}
+                      className="inline-flex items-center gap-2 rounded-lg bg-[#187a58] px-3 py-2 text-xs font-semibold text-white hover:bg-[#126448]"
+                    >
+                      <KeyRound className="h-4 w-4" aria-hidden="true" />
+                      Track this report
+                    </Link>
+                  </div>
+                </>
+              ) : (
+                <p className="mt-1">
+                  Keep this reference for your records. This deployment did not
+                  return a tracking key, so keep any confirmation message you
+                  received.
+                </p>
+              )}
             </div>
           )}
 
