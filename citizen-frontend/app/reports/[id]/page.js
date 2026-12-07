@@ -219,6 +219,7 @@ export default function ReportDetailsPage() {
   const [corroborationNote, setCorroborationNote] = useState("");
   const [noteOpen, setNoteOpen] = useState(false);
   const [corroborationMessage, setCorroborationMessage] = useState("");
+  const [departmentName, setDepartmentName] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -258,6 +259,15 @@ export default function ReportDetailsPage() {
         }
         const reportData = await reportRes.json().catch(() => ({}));
         if (!cancelled) setReport(reportData?.data?.report || null);
+        const deptId = reportData?.data?.report?.departmentId;
+        if (deptId) {
+          const deptRes = await fetch(`${API_BASE_URL}/api/departments`, { cache: "no-store" });
+          if (deptRes.ok) {
+            const deptData = await deptRes.json().catch(() => ({}));
+            const match = (deptData?.data?.departments || []).find((d) => d.id === deptId);
+            if (!cancelled && match?.name) setDepartmentName(match.name);
+          }
+        }
 
         const historyRes = await fetch(
           `${API_BASE_URL}/api/reports/${encodeURIComponent(id)}/history`,
@@ -536,7 +546,7 @@ export default function ReportDetailsPage() {
               {report.departmentId && (
                 <div className="mb-6">
                   <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#55745c]">Department</p>
-                  <p className="mt-1 text-sm text-[#687468]">{report.department || "Assigned department"}</p>
+                  <p className="mt-1 text-sm text-[#687468]">{departmentName || report.department || "Assigned department"}</p>
                 </div>
               )}
 

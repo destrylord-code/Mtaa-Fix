@@ -1,4 +1,5 @@
 import db from '../config/db.js';
+import departmentRepository from '../repositories/departmentRepository.js';
 import { getPrismaClient, checkIsPrisma } from '../repositories/client.js';
 import { memoryStore } from '../repositories/memoryStore.js';
 import { recordStatusHistory } from './statusWorkflow.js';
@@ -86,11 +87,13 @@ function completedAt(report) {
 
 export async function computeSlaMetrics({ scope = {}, now = Date.now() } = {}) {
   const { getPlatformSettings } = await import('./platformSettings.js');
-  const [reports, policies, settings] = await Promise.all([
+  const [reports, policies, settings, departments] = await Promise.all([
     allReports(scope),
     findSlaPolicies(),
     getPlatformSettings(),
+    departmentRepository.findDepartments({}).catch(() => []),
   ]);
+  const departmentNames = new Map((departments || []).map((d) => [d.id, d.name]));
   const fallbackHours = settings['sla.defaultHours'] || DEFAULT_SLA_HOURS;
 
   const summary = {
@@ -131,7 +134,10 @@ export async function computeSlaMetrics({ scope = {}, now = Date.now() } = {}) {
   for (const report of reports) {
     const slaHours = slaHoursFor(report, policies, fallbackHours);
     const dueAt = new Date(new Date(report.createdAt).getTime() + slaHours * 3600000);
-    const dept = bucket(byDepartment, report.departmentId || 'unassigned', report.departmentId ? 'Assigned department' : 'Unassigned');
+    const deptName = report.departmentId
+      ? departmentNames.get(report.departmentId) || 'Assigned department'
+      : 'Unassigned';
+    const dept = bucket(byDepartment, report.departmentId || 'unassigned', deptName);
     const cat = bucket(byCategory, report.category || 'uncategorised', report.category || 'Uncategorised');
     dept.total += 1;
     cat.total += 1;
